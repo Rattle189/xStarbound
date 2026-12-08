@@ -1023,10 +1023,6 @@ Maybe<String> UniverseServer::clientTeam(ConnectionId clientId) const {
   return {};
 }
 
-TeamManagerPtr UniverseServer::teamManager() const {
-  return m_teamManager;
-}
-
 void UniverseServer::warpPlayers() {
   ZoneScoped;
   RecursiveMutexLocker locker(m_mainLock);

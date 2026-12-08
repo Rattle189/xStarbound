@@ -105,8 +105,6 @@ Json const BaseDefaultConfiguration = Json::parseJson(R"JSON(
         "restrictEntityDestroyPackets" : false
       },
 
-      "allowScriptedTeams" : false,
-
       "clientP2PJoinable" : true,
       "clientIPJoinable" : false,
 
