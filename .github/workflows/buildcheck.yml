@@ -13,89 +13,25 @@ on:
     branches:
       - "*"
 
+# Fork setup: this fork only runs a dedicated server on Debian, so CI builds a server-only, statically linked
+# Linux x86_64 xServer (vcpkg static libraries plus static libgcc/libstdc++). It's built on Ubuntu 22.04
+# (glibc 2.35), so the binary runs on Debian 12 and newer.
+# Upstream's Windows and debug jobs were removed; "Build Windows Setup" can still be run by hand.
+
+concurrency:
+  group: buildcheck-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  windows-debug:
-    if: false
-    name: Windows x64 Debug (with Tests)
-    runs-on: windows-2022
-
-    steps:
-      - name: Export GitHub Actions cache environment variables
-        uses: actions/github-script@v7
-        with:
-          script: |
-            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
-
-      - uses: actions/checkout@v4
-        with:
-          submodules: "recursive"
-
-      - name: Configure CMake
-        env:
-          VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
-        run: |
-          cmake --preset "windows-x64"
-          # Clean up vcpkg temp dirs to save space
-          Remove-Item $Env:VCPKG_INSTALLATION_ROOT\buildtrees\ -Force -Recurse -ErrorAction Continue
-          Remove-Item $Env:VCPKG_INSTALLATION_ROOT\downloads\ -Force -Recurse -ErrorAction Continue
-
-      - name: Build Debug
-        run: cmake --build --preset "windows-x64-debug"
-
-      - name: Run Unit Tests
-        run: ctest --preset "windows-x64"
-
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64-debug
-          path: dist/*
-
-  windows-release:
-    name: Windows x64 Release
-    runs-on: windows-2022
-
-    steps:
-      - name: Export GitHub Actions cache environment variables
-        uses: actions/github-script@v7
-        with:
-          script: |
-            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
-
-      - uses: actions/checkout@v4
-        with:
-          submodules: "recursive"
-
-      - name: Configure CMake
-        env:
-          VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
-        run: |
-          cmake --preset "windows-x64"
-          # Clean up vcpkg temp dirs to save space
-          Remove-Item $Env:VCPKG_INSTALLATION_ROOT\buildtrees\ -Force -Recurse -ErrorAction Continue
-          Remove-Item $Env:VCPKG_INSTALLATION_ROOT\downloads\ -Force -Recurse -ErrorAction Continue
-
-      - name: Build Release
-        run: cmake --build --preset "windows-x64-release"
-
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64-release
-          path: dist/*
-
-  linux-debug:
-    if: false
-    name: Linux x86_64 Debug (with Tests)
+  linux-server-static:
+    name: Linux x86_64 Server (static)
     runs-on: ubuntu-22.04
 
     steps:
       - name: Install Build Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install ninja-build build-essential '^libxcb.*-dev' libx11-xcb-dev libglu1-mesa-dev libxrender-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libegl1-mesa-dev
+          sudo apt-get install -y ninja-build build-essential patchelf
 
       - name: Export GitHub Actions cache environment variables
         uses: actions/github-script@v7
@@ -112,56 +48,32 @@ jobs:
         env:
           VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
         run: |
-          cmake --preset "linux-vcpkg-x86_64"
-          # Clean up vcpkg temp dirs to save space
-          rm -Rf "${VCPKG_INSTALLATION_ROOT}/buildtrees/"* "${VCPKG_INSTALLATION_ROOT}/downloads/"*
-
-      - name: Build Debug
-        run: cmake --build --preset "linux-vcpkg-x86_64-debug"
-
-      - name: Run Unit Tests
-        run: ctest --preset "linux-vcpkg-x86_64"
-
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-x86_64-debug
-          path: dist/*
-
-  linux-release:
-    name: Linux x86_64 Release
-    runs-on: ubuntu-22.04
-
-    steps:
-      - name: Install Build Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install ninja-build build-essential '^libxcb.*-dev' libx11-xcb-dev libglu1-mesa-dev libxrender-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libegl1-mesa-dev
-
-      - name: Export GitHub Actions cache environment variables
-        uses: actions/github-script@v7
-        with:
-          script: |
-            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
-
-      - uses: actions/checkout@v4
-        with:
-          submodules: "recursive"
-
-      - name: Configure CMake
-        env:
-          VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
-        run: |
-          cmake --preset "linux-vcpkg-x86_64"
+          cmake --preset "linux-vcpkg-x86_64" \
+            -DSTAR_BUILD_GUI=OFF \
+            -DSTAR_BUILD_QT_TOOLS=OFF \
+            -DBUILD_TESTING=OFF \
+            -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON \
+            -DSTAR_ENABLE_STATIC_LIBGCC_LIBSTDCXX=ON \
+            -DPACKAGE_XSB_ASSETS=ON \
+            -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/xserver-install"
           # Clean up vcpkg temp dirs to save space
           rm -Rf "${VCPKG_INSTALLATION_ROOT}/buildtrees/"* "${VCPKG_INSTALLATION_ROOT}/downloads/"*
 
       - name: Build Release
         run: cmake --build --preset "linux-vcpkg-x86_64-release"
 
+      - name: Install
+        run: |
+          cmake --install cmake-build-linux-x86_64 --config Release
+          bin="$(dirname "$(find xserver-install -type f -name xserver -perm -u+x | head -n 1)")"
+          cp scripts/linux/xserver.sh "$bin/"
+          echo "Installed layout:"
+          find xserver-install -maxdepth 2 | sort
+          echo "Dynamic libraries xserver needs:"
+          ldd "$bin/xserver" || true
+
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: linux-x86_64-release
-          path: dist/*
+          name: xserver-linux-x86_64-static
+          path: xserver-install/*
