@@ -118,7 +118,7 @@ public:
 
   Maybe<String> clientTeam(ConnectionId clientId) const;
 
-  // Spacefarer's Server Helper: Used by the scripted team callbacks. Only exposed to Lua if `"allowScriptedTeams"` is true.
+  // Used by the scripted team callbacks. Only exposed to Lua if `"allowScriptedTeams"` is true.
   TeamManagerPtr teamManager() const;
 
   void addPendingChatMessage(ConnectionId clientId, ChatReceivedMessage const& chatMessage);

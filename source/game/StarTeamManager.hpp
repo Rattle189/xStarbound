@@ -32,7 +32,7 @@ public:
   HashMap<Uuid, TeamNumber> getPvpTeams();
   Maybe<Uuid> getTeam(Uuid const& playerUuid) const;
 
-  // Spacefarer's Server Helper: Script-facing team management for universe server Lua (see `universe.createTeam` and friends).
+  // Script-facing team management for universe server Lua (see `universe.createTeam` and friends).
   // These bypass invitations and `"secureTeams"` checks, since they're only callable by server-side scripts. Gated behind
   // `"allowScriptedTeams"` in the server config.
   Maybe<Uuid> scriptCreateTeam(Uuid const& leaderUuid);

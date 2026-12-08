@@ -155,37 +155,37 @@ Returns the specified client's team UUID if the client is currently in a team; o
 
 #### `bool` universe.scriptedTeamsEnabled()
 
-> **Spacefarer's Server Helper engine patch.**
+> **Scripted teams patch.**
 
 Returns whether `"allowScriptedTeams"` is set to `true` in the server config. All other scripted team callbacks below raise a Lua error if it isn't.
 
 #### `Maybe<String>` universe.createTeam(`ClientId` leaderId)
 
-> **Spacefarer's Server Helper engine patch.** Requires `"allowScriptedTeams": true`.
+> **Scripted teams patch.** Requires `"allowScriptedTeams": true`.
 
 Creates a new team led by the specified client, taking them out of any team they're already in, and returns the new team's UUID. Returns `nil` if the client isn't online or hasn't been registered with the team manager yet (this can take a moment after a client connects). No invitation is sent or needed, and `"secureTeams"` doesn't apply since only server-side scripts can call this. Note that a team left with one or fewer members gets disbanded as soon as anyone leaves it.
 
 #### `bool` universe.addToTeam(`ClientId` clientId, `String` teamUuid)
 
-> **Spacefarer's Server Helper engine patch.** Requires `"allowScriptedTeams": true`.
+> **Scripted teams patch.** Requires `"allowScriptedTeams": true`.
 
 Adds the specified client to the specified team, taking them out of any other team. Returns `true` on success or if the client is already a member, and `false` if the client or team doesn't exist or the team is already at `"maxTeamSize"`. Clients see the change on their next periodic team status update.
 
 #### `bool` universe.removeFromTeam(`ClientId` clientId)
 
-> **Spacefarer's Server Helper engine patch.** Requires `"allowScriptedTeams": true`.
+> **Scripted teams patch.** Requires `"allowScriptedTeams": true`.
 
 Removes the specified client from their current team. Returns `true` if the client was in a team.
 
 #### `bool` universe.setTeamLeader(`ClientId` clientId)
 
-> **Spacefarer's Server Helper engine patch.** Requires `"allowScriptedTeams": true`.
+> **Scripted teams patch.** Requires `"allowScriptedTeams": true`.
 
 Makes the specified client the leader of their current team. Returns `true` if the client was in a team.
 
 #### `Maybe<Json>` universe.teamInfo(`String` teamUuid)
 
-> **Spacefarer's Server Helper engine patch.** Requires `"allowScriptedTeams": true`.
+> **Scripted teams patch.** Requires `"allowScriptedTeams": true`.
 
 Returns `nil` if no such team exists; otherwise returns `{leaderUuid = "...", leader = <ClientId or nil>, members = {{uuid = "...", clientId = <ClientId or nil>}, ...}}`. The leader is included in `members`.
 

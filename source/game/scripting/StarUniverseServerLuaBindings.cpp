@@ -101,7 +101,7 @@ LuaCallbacks LuaBindings::makeUniverseServerCallbacks(UniverseServer* universe) 
       universe->eraseServerDataPath(path);
   });
 
-  // Spacefarer's Server Helper: Scripted team management. Lets server-side scripts create teams and move players
+  // Scripted team management. Lets server-side scripts create teams and move players
   // between them without invitations. Every callback here throws a Lua error unless `"allowScriptedTeams"` is
   // set to `true` in the server config. Clients pick up the change on their next periodic team status pull.
   auto requireScriptedTeams = []() {
