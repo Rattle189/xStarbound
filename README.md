@@ -572,6 +572,30 @@ The basic process for building on macOS, older Windows versions and other OSes:
 
 </details>
 
+### Discord Rich Presence
+
+xClient can show what you're doing on your Discord profile. This is _disabled by default_; to enable it, add `-DSTAR_ENABLE_DISCORD_INTEGRATION=ON` to your CMake configure command. The Discord desktop app must be running for the presence to show up.
+
+By default, the presence is published under Starbound's built-in Discord application ID, so it shows up as «Starbound». To use your own application (and its name and art) instead, register one on the [Discord Developer Portal](https://discord.com/developers/applications) and pass its ID at configure time:
+
+```sh
+cmake -DSTAR_ENABLE_DISCORD_INTEGRATION=ON -DSTAR_DISCORD_APPLICATION_ID=123456789012345678 [...] -S . -B build/
+```
+
+Leave `STAR_DISCORD_APPLICATION_ID` unset to keep the built-in ID.
+
+The details line shown in-game is configurable at runtime through `"discord"` in `xclient.config` (edit it while xClient is closed), or from Lua via `root.setConfigurationPath("discord.activityDetails", ...)`:
+
+```json
+"discord" : {
+  "activityDetails" : "<playerName> | <worldName>"
+}
+```
+
+- `"activityDetails"` may be a string containing `<tags>`, or (as on OpenStarbound) an array of bare tag names whose values are shown on separate lines.
+- Supported tags: `playerName`, `playerSpecies`, `worldName`, `playerHealth`, `playerMaxHealth`, `playerEnergy`, `playerMaxEnergy`, `playerBreath`, `playerMaxBreath`, `playerXPos` and `playerYPos`. Unknown tags are replaced with nothing.
+- Set it to `""` to hide the details line; remove the key to restore the default shown above.
+
 ### Packaging and installing xSB assets
 
 The build system can automatically take care of packaging the additional xSB assets and install the resulting .pak file automatically. To enable asset packing, pass `-DPACKAGE_XSB_ASSETS=ON` to the CMake command, e.g. after the `--preset` argument. This will create a directory `xsb-assets` in the project's main dir, and package the resources in `assets/xSBassets` into a `packed.pak` file.

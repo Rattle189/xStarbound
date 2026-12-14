@@ -92,6 +92,10 @@ private:
   void updateTitle(float dt);
   void updateRunning(float dt);
 
+  // Builds the Discord Rich Presence details line from the
+  // `discord.activityDetails` config template.
+  String discordActivityDetails() const;
+
   bool isActionTaken(InterfaceAction action) const;
   bool isActionTakenEdge(InterfaceAction action) const;
 
@@ -144,6 +148,9 @@ private:
 
   Maybe<PendingMultiPlayerConnection> m_pendingMultiPlayerConnection;
   Maybe<HostAddressWithPort> m_currentRemoteJoin;
+  // Unix time in seconds when the current game session started, for the
+  // Discord Rich Presence elapsed timer.
+  int64_t m_timeSinceJoin = 0;
 
   bool m_skipWorkshop = false;
   unsigned m_framesSkipped = 0;

@@ -128,6 +128,10 @@ Json const BaseDefaultConfiguration = Json::parseJson(R"JSON(
         "pickupToActionBar" : true
       },
 
+      "discord" : {
+        "activityDetails" : "<playerName> | <worldName>"
+      },
+
       "inventorySpoofing" : false,
 
       "terrariaPreview" : false

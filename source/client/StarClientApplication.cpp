@@ -17,6 +17,9 @@
 #include "StarVoice.hpp"
 #include "StarWorldClient.hpp"
 #include "StarWorldTemplate.hpp"
+#include "StarText.hpp"
+#include "StarTime.hpp"
+#include "StarUniverseClient.hpp"
 
 #include "StarInputLuaBindings.hpp"
 #include "StarInterfaceLuaBindings.hpp"
@@ -1083,6 +1086,7 @@ void ClientApplication::changeState(MainAppState newState) {
     }
 
     m_titleScreen->stopMusic();
+    m_timeSinceJoin = (int64_t)Time::timeSinceEpoch();
 
     // FezzedOne: Needs `makeObject` for legacy Lua smuggling because it's completely reset on player swaps.
     m_mainInterface = makeObject<MainInterface>(m_universeClient, m_worldPainter, m_cinematicOverlay);
@@ -1104,6 +1108,70 @@ void ClientApplication::changeState(MainAppState newState) {
       m_worldPainter->renderInit(renderer);
     }
   }
+}
+
+String ClientApplication::discordActivityDetails() const {
+  auto configuration = m_root->configuration();
+  Json setting = configuration->getPath("discord.activityDetails");
+  if (setting.isNull())
+    setting = configuration->getDefaultPath("discord.activityDetails");
+
+  auto roundedString = [](float value) -> String {
+    return toString((int64_t)std::round(value));
+  };
+
+  auto getActivityDetail = [&](String const& tag) -> String {
+    if (tag == "worldName") {
+      if (!m_universeClient || !m_universeClient->isConnected())
+        return "Nowhere";
+      if (m_universeClient->playerWorld().is<ClientShipWorldId>())
+        return "Player Ship";
+      auto worldClient = m_universeClient->worldClient();
+      auto worldTemplate = worldClient ? worldClient->currentTemplate() : WorldTemplateConstPtr();
+      if (!worldTemplate)
+        return "Nowhere";
+      String worldName = Text::stripEscapeCodes(worldTemplate->worldName());
+      return worldName.empty() ? String("In World") : worldName;
+    }
+
+    if (!m_player)
+      return "";
+    if (tag == "playerName")
+      return Text::stripEscapeCodes(m_player->name());
+    if (tag == "playerSpecies")
+      return m_player->species();
+    if (tag == "playerHealth")
+      return roundedString(m_player->health());
+    if (tag == "playerMaxHealth")
+      return roundedString(m_player->maxHealth());
+    if (tag == "playerEnergy")
+      return roundedString(m_player->energy());
+    if (tag == "playerMaxEnergy")
+      return roundedString(m_player->maxEnergy());
+    if (tag == "playerBreath")
+      return roundedString(m_player->breath());
+    if (tag == "playerMaxBreath")
+      return roundedString(m_player->maxBreath());
+    if (tag == "playerXPos")
+      return roundedString(m_player->position()[0]);
+    if (tag == "playerYPos")
+      return roundedString(m_player->position()[1]);
+    return "";
+  };
+
+  // [OpenStarbound] Either a template string with <tag>s in it, or an array of
+  // bare tag names whose values are joined with newlines.
+  if (setting.isType(Json::Type::String))
+    return setting.toString().lookupTags(getActivityDetail);
+  if (setting.isType(Json::Type::Array)) {
+    StringList detailsList;
+    for (auto const& detail : setting.iterateArray()) {
+      if (detail.isType(Json::Type::String))
+        detailsList.append(getActivityDetail(detail.toString()));
+    }
+    return detailsList.join("\n");
+  }
+  return "";
 }
 
 void ClientApplication::setError(String const& error) {
@@ -1189,8 +1257,36 @@ void ClientApplication::updateTitle(float dt) {
 #else
   P2PNetworkingServicePtr p2pNetworkingService = appController()->p2pNetworkingService();
 #endif
-  if (p2pNetworkingService)
-    p2pNetworkingService->setActivityData("In Main Menu", {});
+  if (p2pNetworkingService) {
+    // [OpenStarbound] Shows what the player is doing on the title screen.
+    auto getStateString = [](TitleState state) -> String {
+      switch (state) {
+        case TitleState::Main:
+          return "In Main Menu";
+        case TitleState::Options:
+          return "In Options";
+        case TitleState::Mods:
+          return "In Mods";
+        case TitleState::SinglePlayerSelectCharacter:
+          return "Selecting a character for singleplayer";
+        case TitleState::SinglePlayerCreateCharacter:
+          return "Creating a character for singleplayer";
+        case TitleState::MultiPlayerSelectCharacter:
+          return "Selecting a character for multiplayer";
+        case TitleState::MultiPlayerCreateCharacter:
+          return "Creating a character for multiplayer";
+        case TitleState::MultiPlayerConnect:
+          return "Awaiting multiplayer connection info";
+        case TitleState::StartSinglePlayer:
+          return "Loading Singleplayer";
+        case TitleState::StartMultiPlayer:
+          return "Connecting to Multiplayer";
+        default:
+          return "";
+      }
+    };
+    p2pNetworkingService->setActivityData("Not In Game", getStateString(m_titleScreen->currentState()), 0, {});
+  }
 
   if (m_titleScreen->currentState() == TitleState::StartSinglePlayer) {
     changeState(MainAppState::SinglePlayer);
@@ -1270,7 +1366,7 @@ void ClientApplication::updateRunning(float dt) {
       }
 
       if (p2pNetworkingService)
-        p2pNetworkingService->setActivityData("In Game", party);
+        p2pNetworkingService->setActivityData("In Game", discordActivityDetails(), m_timeSinceJoin, party);
     }
 
     {

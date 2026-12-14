@@ -11,7 +11,11 @@
 namespace Star {
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-uint64_t const DiscordClientId = 467102538278109224;
+#ifdef STAR_DISCORD_APPLICATION_ID
+uint64_t const DiscordClientId = STAR_DISCORD_APPLICATION_ID;
+#else
+uint64_t const DiscordClientId = 467102538278109224ULL;
+#endif
 #endif
 
 PcPlatformServicesState::PcPlatformServicesState()
