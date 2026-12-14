@@ -309,8 +309,16 @@ if(STAR_ENABLE_STEAM_INTEGRATION)
     add_definitions(-DSTAR_ENABLE_STEAM_INTEGRATION)
 endif()
 
+set(STAR_DISCORD_APPLICATION_ID "467102538278109224" CACHE STRING
+    "Discord application ID used for Rich Presence (defaults to vanilla Starbound's)")
+
 if(STAR_ENABLE_DISCORD_INTEGRATION)
+    if(NOT STAR_DISCORD_APPLICATION_ID MATCHES "^[1-9][0-9]*$")
+        message(FATAL_ERROR "STAR_DISCORD_APPLICATION_ID must be a positive integer, got '${STAR_DISCORD_APPLICATION_ID}'")
+    endif()
+    message(STATUS "Discord application ID: ${STAR_DISCORD_APPLICATION_ID}")
     add_definitions(-DSTAR_ENABLE_DISCORD_INTEGRATION)
+    add_definitions(-DSTAR_DISCORD_APPLICATION_ID=${STAR_DISCORD_APPLICATION_ID}ULL)
 endif()
 
 if(STAR_USE_JEMALLOC)

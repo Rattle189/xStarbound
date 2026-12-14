@@ -44,8 +44,10 @@ public:
   virtual void setJoinLocal(uint32_t capacity) = 0;
   // P2P friends can join this player at the given remote server
   virtual void setJoinRemote(HostAddressWithPort location) = 0;
-  // Updates rich presence activity info
-  virtual void setActivityData(String const& title, Maybe<pair<uint16_t, uint16_t>>) = 0;
+  // Updates rich presence activity info. `title` is the state line, `details`
+  // is the line above it (empty for none), and `startTime` is a Unix timestamp
+  // in seconds that the "elapsed" timer counts from (0 for no timer).
+  virtual void setActivityData(String const& title, String const& details, int64_t startTime, Maybe<pair<uint16_t, uint16_t>> party) = 0;
 
   // If this player joins another peer's game using the P2P UI, this will return
   // a pending join location

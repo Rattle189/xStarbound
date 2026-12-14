@@ -19,7 +19,7 @@ public:
   void setJoinUnavailable() override;
   void setJoinLocal(uint32_t capacity) override;
   void setJoinRemote(HostAddressWithPort location) override;
-  void setActivityData(String const& title, Maybe<pair<uint16_t, uint16_t>>) override;
+  void setActivityData(String const& title, String const& details, int64_t startTime, Maybe<pair<uint16_t, uint16_t>> party) override;
 
   MVariant<P2PNetworkingPeerId, HostAddressWithPort> pullPendingJoin() override;
   Maybe<pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>> pullJoinRequest() override;
@@ -126,6 +126,9 @@ private:
 
   HashMap<discord::UserId, DiscordP2PSocket*> m_discordOpenSockets;
   String m_discordActivityTitle;
+  String m_discordActivityDetails;
+  int64_t m_discordActivityStartTime = 0;
+  int64_t m_discordLastActivityUpdate = 0;
   Maybe<pair<uint16_t, uint16_t>> m_discordPartySize;
   bool m_discordForceUpdateActivity = false;
   bool m_discordUpdatingActivity = false;

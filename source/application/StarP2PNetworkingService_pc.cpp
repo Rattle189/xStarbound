@@ -5,12 +5,38 @@
 #include "StarRandom.hpp"
 #include "StarEncode.hpp"
 #include "StarUuid.hpp"
+#include "StarTime.hpp"
 
 namespace Star {
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
 
 discord::NetworkChannelId const DiscordMainNetworkChannel = 0;
+
+// Discord accepts roughly five activity updates per 20 seconds. Changes to the
+// state line, party or join info go out immediately; changes to only the
+// details line or timer (which can tick every frame, e.g. with position tags)
+// are held back until at least this long after the last update.
+int64_t const DiscordMinDetailsUpdateIntervalMs = 5000;
+
+// The Game SDK's activity strings are fixed 128-byte buffers that get cut
+// with strncpy, which can split a multi-byte UTF-8 sequence. Trim whole
+// codepoints instead.
+static String discordTruncate(String const& str) {
+  size_t const maxBytes = 127;
+  if (str.utf8Size() <= maxBytes)
+    return str;
+  String result;
+  size_t bytes = 0;
+  for (auto c : str) {
+    String ch(c);
+    if (bytes + ch.utf8Size() > maxBytes)
+      break;
+    bytes += ch.utf8Size();
+    result.append(c);
+  }
+  return result;
+}
 
 #endif
 
@@ -81,7 +107,7 @@ void PcP2PNetworkingService::setJoinRemote(HostAddressWithPort location) {
   setJoinLocation(JoinRemote(location));
 }
 
-void Star::PcP2PNetworkingService::setActivityData(String const& title, Maybe<pair<uint16_t, uint16_t>> party) {
+void Star::PcP2PNetworkingService::setActivityData(String const& title, String const& details, int64_t startTime, Maybe<pair<uint16_t, uint16_t>> party) {
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
   MutexLocker discordLocker(m_state->discordMutex);
 #endif
@@ -92,15 +118,31 @@ void Star::PcP2PNetworkingService::setActivityData(String const& title, Maybe<pa
     if (m_discordUpdatingActivity)
       return;
 
-    if (title != m_discordActivityTitle || party != m_discordPartySize || m_discordForceUpdateActivity) {
+    String truncatedTitle = discordTruncate(title);
+    String truncatedDetails = discordTruncate(details);
+
+    bool urgentChange = truncatedTitle != m_discordActivityTitle || party != m_discordPartySize || m_discordForceUpdateActivity;
+    bool minorChange = truncatedDetails != m_discordActivityDetails || startTime != m_discordActivityStartTime;
+    int64_t now = Time::millisecondsSinceEpoch();
+    if (!urgentChange && minorChange && now - m_discordLastActivityUpdate < DiscordMinDetailsUpdateIntervalMs)
+      return; // Not stored, so it gets picked up again once the interval passes.
+
+    if (urgentChange || minorChange) {
       m_discordForceUpdateActivity = false;
       m_discordPartySize = party;
-      m_discordActivityTitle = title;
+      m_discordActivityTitle = truncatedTitle;
+      m_discordActivityDetails = truncatedDetails;
+      m_discordActivityStartTime = startTime;
+      m_discordLastActivityUpdate = now;
 
       discord::Activity activity = {};
       activity.SetType(discord::ActivityType::Playing);
       activity.SetName("Starbound");
-      activity.SetState(title.utf8Ptr());
+      activity.SetState(truncatedTitle.utf8Ptr());
+      if (!truncatedDetails.empty())
+        activity.SetDetails(truncatedDetails.utf8Ptr());
+      if (startTime > 0)
+        activity.GetTimestamps().SetStart(startTime);
 
       if (auto p = party) {
         activity.GetParty().GetSize().SetCurrentSize(p->first);
