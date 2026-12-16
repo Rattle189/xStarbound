@@ -36,15 +36,22 @@ TitleScreen::TitleScreen(PlayerStoragePtr playerStorage, MixerPtr mixer,
 
   m_guiContext = GuiContext::singletonPtr();
 
-  initBackdropAndMusic();
+  try {
+    initBackdropAndMusic();
 
-  initMainMenu();
-  initCharSelectionMenu();
-  initCharCreationMenu();
-  initMultiPlayerMenu();
-  initOptionsMenu();
-  initModsMenu();
-  initModProfilesMenu();
+    initMainMenu();
+    initCharSelectionMenu();
+    initCharCreationMenu();
+    initMultiPlayerMenu();
+    initOptionsMenu();
+    initModsMenu();
+    initModProfilesMenu();
+  } catch (std::exception const& e) {
+    Logger::error("[xSB] TitleScreen: Exception caught initialising title screen, reloading without mods (only 'base' and 'xSBassets'): {}", outputException(e, true));
+    Root::singleton().reload(true);
+    Root::singleton().fullyLoad();
+    reloadFromAssets();
+  }
 
   Root::singleton().registerReloadListener(m_reloadListener = make_shared<CallbackListener>([this]() {
     m_needsAssetsReload = true;
@@ -56,20 +63,29 @@ TitleScreen::TitleScreen(PlayerStoragePtr playerStorage, MixerPtr mixer,
 
 void TitleScreen::initBackdropAndMusic() {
   auto assets = Root::singleton().assets();
+  // FezzedOne: Needs to be wrapped with an exception handler to avoid unintuitive game closures if issues come up while reloading mods.
+  try {
+    m_celestialDatabase = make_shared<CelestialMasterDatabase>();
+    auto randomWorld = m_celestialDatabase->findRandomWorld(10, 50, [this](CelestialCoordinate const& coordinate) {
+                                            return is<TerrestrialWorldParameters>(m_celestialDatabase->parameters(coordinate)->visitableParameters());
+                                          })
+                           .take();
 
-  m_celestialDatabase = make_shared<CelestialMasterDatabase>();
-  auto randomWorld = m_celestialDatabase->findRandomWorld(10, 50, [this](CelestialCoordinate const& coordinate) {
-                                          return is<TerrestrialWorldParameters>(m_celestialDatabase->parameters(coordinate)->visitableParameters());
-                                        })
-                         .take();
+    if (auto name = m_celestialDatabase->name(randomWorld))
+      Logger::info("Title world is {} @ CelestialWorld:{}", Text::stripEscapeCodes(*name), randomWorld);
 
-  if (auto name = m_celestialDatabase->name(randomWorld))
-    Logger::info("Title world is {} @ CelestialWorld:{}", Text::stripEscapeCodes(*name), randomWorld);
+    SkyParameters skyParameters(randomWorld, m_celestialDatabase);
+    m_skyBackdrop = make_shared<Sky>(skyParameters, true);
+  } catch (std::exception const& e) {
+    Logger::error("Exception caught initialising title screen backdrop, skipping: {}", outputException(e, true));
+  }
 
-  SkyParameters skyParameters(randomWorld, m_celestialDatabase);
-  m_skyBackdrop = make_shared<Sky>(skyParameters, true);
-
-  m_musicTrack = make_shared<AmbientNoisesDescription>(assets->json("/interface/windowconfig/title.config:music").toObject(), "/");
+  try {
+    m_musicTrack = make_shared<AmbientNoisesDescription>(assets->json("/interface/windowconfig/title.config:music").toObject(), "/");
+  } catch (std::exception const& e) {
+    m_musicTrack = {};
+    Logger::error("Exception caught initialising title screen music, skipping: {}", outputException(e, true));
+  }
 }
 
 void TitleScreen::reloadFromAssets() {
@@ -223,7 +239,14 @@ bool TitleScreen::handleInputEvent(InputEvent const& event) {
 void TitleScreen::update(float dt) {
   if (m_needsAssetsReload) {
     m_needsAssetsReload = false;
-    reloadFromAssets();
+    try {
+      reloadFromAssets();
+    } catch (std::exception const& e) {
+      Logger::error("[xSB] TitleScreen: Exception caught reloading title screen, reloading again without mods (only 'base' and 'xSBassets'): {}", outputException(e, true));
+      Root::singleton().reload(true);
+      reloadFromAssets();
+      m_needsAssetsReload = false;
+    }
   }
 
   if (!finishedState()) {
