@@ -469,6 +469,8 @@ This repository is already set up for easy building (mostly @kblaschke's work, w
 
 <summary>🐧 <b>Linux</b></summary>
 
+> **Tip:** `scripts/linux/build.sh` walks you through the steps below interactively. It asks for the compiler (Clang or GCC), memory allocator (rpmalloc, jemalloc or mimalloc), system or vcpkg libraries and your Starbound install path (`${sbInstall}`), then configures, builds, installs and copies the launcher scripts. Run it with `--dry-run` to only print the commands, or `--help` for the environment variables that pre-fill each answer. You still need the packages from step 3 (plus vcpkg for static builds).
+
 #### Dynamically linked builds
 
 On Linux, the xStarbound binaries are by default built against the system libraries. To build xStarbound on any reasonably up-to-date Linux install (assuming `bash` or `zsh`):
