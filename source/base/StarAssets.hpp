@@ -96,6 +96,8 @@ public:
 #else
     bool releaseAssetFileHandles = false;
 #endif
+
+    bool loadedOnlyBase = false;
   };
 
   enum class AssetType {
@@ -210,6 +212,8 @@ public:
   // True if a read encountered a missing/deleted/modified file on disk before reload.
   bool filesystemDirty() const;
   void clearFilesystemDirty();
+
+  void setLoadedOnlyBase(bool loadedOnlyBase);
 
   // Returns a list of all the asset patch sources used by an asset.
   StringList assetPatchSources(String const& path) const;
