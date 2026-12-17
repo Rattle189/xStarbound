@@ -1,0 +1,92 @@
+name: Fork xServer (static)
+
+# Fork-only workflow for Rattle189/xStarbound. It builds a server-only, statically linked Linux x86_64
+# xServer (vcpkg static libraries plus static libgcc/libstdc++) and nothing else. It's built on Ubuntu 22.04
+# (glibc 2.35), so the binary runs on Debian 12 and newer.
+#
+# This file has its own name so that upstream's workflow files can be merged in unchanged. Upstream's
+# "Build Check" and "Build Windows Setup" workflows are disabled in this fork's Actions settings, which
+# GitHub keeps across syncs; this workflow is the only one meant to run here. A manual run (Actions tab,
+# "Run workflow") can build any branch or tag, such as main, without this file living on it.
+
+on:
+  push:
+    branches:
+      - "*"
+    tags:
+      - "*"
+    paths:
+      - "source/**"
+      - "assets/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "vcpkg.json"
+      - ".github/workflows/fork-xserver-static.yml"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or tag to build (for example main or workshopsync-join-status)"
+        required: false
+        default: "personal"
+
+concurrency:
+  group: fork-xserver-static-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-server-static:
+    name: Linux x86_64 Server (static)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build build-essential patchelf
+
+      - name: Export GitHub Actions cache environment variables
+        uses: actions/github-script@v7
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          submodules: "recursive"
+
+      - name: Configure CMake
+        env:
+          VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+        run: |
+          cmake --preset "linux-vcpkg-x86_64" \
+            -DSTAR_BUILD_GUI=OFF \
+            -DSTAR_BUILD_QT_TOOLS=OFF \
+            -DBUILD_TESTING=OFF \
+            -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON \
+            -DSTAR_ENABLE_STATIC_LIBGCC_LIBSTDCXX=ON \
+            -DPACKAGE_XSB_ASSETS=ON \
+            -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/xserver-install"
+          # Clean up vcpkg temp dirs to save space
+          rm -Rf "${VCPKG_INSTALLATION_ROOT}/buildtrees/"* "${VCPKG_INSTALLATION_ROOT}/downloads/"*
+
+      - name: Build Release
+        run: cmake --build --preset "linux-vcpkg-x86_64-release"
+
+      - name: Install
+        run: |
+          cmake --install cmake-build-linux-x86_64 --config Release
+          bin="$(dirname "$(find xserver-install -type f -name xserver -perm -u+x | head -n 1)")"
+          cp scripts/linux/xserver.sh "$bin/"
+          echo "Installed layout:"
+          find xserver-install -maxdepth 2 | sort
+          echo "Dynamic libraries xserver needs:"
+          ldd "$bin/xserver" || true
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xserver-linux-x86_64-static
+          path: xserver-install/*
