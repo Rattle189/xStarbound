@@ -13,6 +13,7 @@
 #include "StarPlayerStorage.hpp"
 #include "StarRoot.hpp"
 #include "StarRootLoader.hpp"
+#include "StarSteamWorkshopClient.hpp"
 #include "StarVersion.hpp"
 #include "StarVoice.hpp"
 #include "StarWorldClient.hpp"
@@ -156,6 +157,10 @@ void ClientApplication::startup(StringList const& cmdLineArgs) {
   if (options.switches.contains("noworkshop"))
     m_skipWorkshop = true;
 
+  // Apply persisted boot mod list BEFORE Root::assets() is first constructed so
+  // disabled mods are never loaded at startup.
+  initBootModSelection();
+
   Logger::info("xClient v{} [Starbound v{}] ({}) // Source ID: {} // Protocol: {}", xSbVersionString, StarVersionString, StarArchitectureString, StarSourceIdentifierString, StarProtocolVersion);
 }
 
@@ -190,7 +195,6 @@ void ClientApplication::shutdown() {
 void ClientApplication::applicationInit(ApplicationControllerPtr appController) {
   Application::applicationInit(appController);
 
-  auto assets = m_root->assets();
 
   { /* FezzedOne: Check the smuggling setting *once* at startup after asset preprocessing. */
     auto configuration = Root::singleton().configuration();
@@ -244,8 +248,23 @@ void ClientApplication::applicationInit(ApplicationControllerPtr appController) 
     configuration->set("interfaceScale", 3.0f);
 
   appController->setTargetUpdateRate(updateRate);
-  appController->setApplicationTitle(assets->json("/client.config:windowTitle").toString());
   appController->setVSyncEnabled(vsync);
+
+  try {
+    auto assets = m_root->assets();
+    appController->setApplicationTitle(assets->json("/client.config:windowTitle").toString());
+    appController->setMaxFrameSkip(assets->json("/client.config:maxFrameSkip").toUInt());
+    appController->setUpdateTrackWindow(assets->json("/client.config:updateTrackWindow").toFloat());
+  } catch (std::exception const& e) {
+    Logger::error("[xSB] ClientApplication: Failed to load '/client.config' on startup; reloading with only 'base' and 'xSBassets' loaded: {}",
+        outputException(e, true));
+    GameObjectRegistry::cleanUpRegistry();
+    m_root->reload(true);
+    auto assets = m_root->assets();
+    appController->setApplicationTitle(assets->json("/client.config:windowTitle").toString());
+    appController->setMaxFrameSkip(assets->json("/client.config:maxFrameSkip").toUInt());
+    appController->setUpdateTrackWindow(assets->json("/client.config:updateTrackWindow").toFloat());
+  }
 
   if (fullscreen)
     appController->setFullscreenWindow(fullscreenSize);
@@ -255,9 +274,6 @@ void ClientApplication::applicationInit(ApplicationControllerPtr appController) 
     appController->setMaximizedWindow();
   else
     appController->setNormalWindow(windowedSize);
-
-  appController->setMaxFrameSkip(assets->json("/client.config:maxFrameSkip").toUInt());
-  appController->setUpdateTrackWindow(assets->json("/client.config:updateTrackWindow").toFloat());
 
   if (auto jVoice = configuration->get("voice"))
     m_voice->loadJson(jVoice.toObject(), true);
@@ -353,7 +369,8 @@ void ClientApplication::processInput(InputEvent const& event) {
 
   bool processed = false;
 
-  if (m_state == MainAppState::Splash) {
+  if (m_state == MainAppState::Mods || m_state == MainAppState::ModsWarning) {
+  } else if (m_state == MainAppState::Splash) {
     processed = m_cinematicOverlay->handleInputEvent(event);
   } else if (m_state == MainAppState::Title) {
     if (!(processed = m_cinematicOverlay->handleInputEvent(event)))
@@ -403,7 +420,7 @@ void ClientApplication::processInput(InputEvent const& event) {
     config->set("interfaceScale", min(100.0f, max(8.0f, round(config->get("interfaceScale").toFloat() * 16.0f + (float)interfaceScaleOffset)) * 0.0625f));
 }
 
-void ClientApplication::update() {
+void ClientApplication::update(bool shiftHeld) {
   ZoneScoped;
 
   float dt = GlobalTimestep * GlobalTimescale;
@@ -426,13 +443,18 @@ void ClientApplication::update() {
     }
   }
 
+  if (m_errorScreenReloadPending && m_errorScreen && m_errorScreen->accepted()) {
+    m_errorScreenReloadPending = false;
+    m_errorScreen = makeObject<ErrorScreen>();
+  }
+
   if (!m_errorScreen->accepted())
     m_errorScreen->update(dt);
 
   if (m_state == MainAppState::Mods)
-    updateMods(dt);
+    updateMods(dt, shiftHeld);
   else if (m_state == MainAppState::ModsWarning)
-    updateModsWarning(dt);
+    updateModsWarning(dt, shiftHeld);
 
   if (m_state == MainAppState::Splash)
     updateSplash(dt);
@@ -793,6 +815,7 @@ void ClientApplication::renderReload() {
   m_forceStaticCacheRebuild = true;
   loadEffectConfig("interface");
   applySavedShaderParameters();
+  m_errorScreenReloadPending = true;
 }
 
 void ClientApplication::reloadShaders() {
@@ -840,18 +863,49 @@ void ClientApplication::getAudioData(int16_t* sampleData, size_t frameCount) {
   }
 }
 
-void ClientApplication::changeState(MainAppState newState) {
+void ClientApplication::changeState(MainAppState newState, bool shiftHeld) {
   MainAppState oldState = m_state;
   m_state = newState;
 
   if (m_state == MainAppState::Quit)
     appController()->quit();
 
-  if (newState == MainAppState::Mods)
-    m_cinematicOverlay->load(m_root->assets()->json("/cinematics/mods/modloading.cinematic"));
-
+  if (newState == MainAppState::Mods) {
+    try {
+      if (shiftHeld) {
+        GameObjectRegistry::cleanUpRegistry();
+        m_root->reload(true);
+      }
+      m_cinematicOverlay->load(m_root->assets()->json("/cinematics/mods/modloading.cinematic"));
+    } catch (std::exception const& e) {
+      if (shiftHeld) throw;
+      else {
+        Logger::error("[xSB] ClientApplication: Failed to load mod loading cinematic; reloading with only 'base' and 'xSBassets' loaded: {}",
+            outputException(e, true));
+        GameObjectRegistry::cleanUpRegistry();
+        m_root->reload(true);
+        m_cinematicOverlay->load(m_root->assets()->json("/cinematics/mods/modloading.cinematic"));
+      }
+    }
+  }
   if (newState == MainAppState::Splash) {
-    m_cinematicOverlay->load(m_root->assets()->json("/cinematics/splash.cinematic"));
+    try {
+      if (shiftHeld) {
+        GameObjectRegistry::cleanUpRegistry();
+        m_root->reload(true);
+      }
+      m_cinematicOverlay->load(m_root->assets()->json("/cinematics/splash.cinematic"));
+      Logger::warn("[xSB] ClientApplication: Shift key held at startup; disabling all asset sources / mods and loading only 'base' and 'xSBassets'");
+    } catch (std::exception const& e) {
+      if (shiftHeld) throw;
+      else {
+        Logger::error("[xSB] ClientApplication: Failed to load splash cinematic; reloading with only 'base' and 'xSBassets' loaded: {}",
+            outputException(e, true));
+        GameObjectRegistry::cleanUpRegistry();
+        m_root->reload(true);
+        m_cinematicOverlay->load(m_root->assets()->json("/cinematics/splash.cinematic"));
+      }
+    }
     m_rootLoader = Thread::invoke("Async root loader", [this]() {
       m_root->fullyLoad();
     });
@@ -894,7 +948,8 @@ void ClientApplication::changeState(MainAppState newState) {
       m_statistics->writeStatistics();
       m_statistics.reset();
     }
-    m_statistics = make_shared<Statistics>(m_root->toStoragePath("player"), appController()->statisticsService());
+    String playerDir = m_activePlayerStorageDir.empty() ? m_root->toStoragePath("player") : m_activePlayerStorageDir;
+    m_statistics = make_shared<Statistics>(playerDir, appController()->statisticsService());
     // FezzedOne: Might be causing some memory ballooning.
     // {
     //   m_universeClient.reset();
@@ -926,45 +981,87 @@ void ClientApplication::changeState(MainAppState newState) {
   }
 
   if (oldState < MainAppState::Title && m_state >= MainAppState::Title) {
-    if (m_rootLoader)
-      m_rootLoader.finish();
-
-    m_cinematicOverlay->stop();
-
-    m_playerStorage = make_shared<PlayerStorage>(m_root->toStoragePath("player"));
-    m_statistics = make_shared<Statistics>(m_root->toStoragePath("player"), appController()->statisticsService());
-    m_universeClient = make_shared<UniverseClient>(m_playerStorage, m_statistics);
-
-    m_universeClient->setLuaCallbacks("input", LuaBindings::makeInputCallbacks());
-    m_universeClient->setLuaCallbacks("voice", LuaBindings::makeVoiceCallbacks());
-
-    // auto heldScriptPanes = makeObject<List<MainInterface::ScriptPaneInfo>>();
-
-    m_universeClient->playerReloadPreCallback() = [&](bool resetInterface) {
-      if (!resetInterface)
-        return;
-
-      // m_mainInterface->takeScriptPanes(*heldScriptPanes);
-      if (m_mainInterface)
-        m_mainInterface->clean();
-    };
-
-    m_universeClient->playerReloadCallback() = [&](bool resetInterface) {
-      // auto paneManager = m_mainInterface->paneManager();
-      // if (auto inventory = paneManager->registeredPane<InventoryPane>(MainInterfacePanes::Inventory))
-      //   inventory->clearChangedSlots();
-
-      if (m_mainInterface && resetInterface) {
-        m_mainInterface->reset();
-        // m_mainInterface->reviveScriptPanes(*heldScriptPanes);
-        // heldScriptPanes->clear();
+    if (m_rootLoader) {
+      try {
+        m_rootLoader.finish();
+        m_reloadFailed = false;
+      } catch (std::exception const& e) {
+        if (!m_reloadFailed) {
+          m_reloadFailed = true;
+          Logger::error("[xSB] ClientApplication: Failed to fully load assets and databases on startup; reloading with only 'base' and 'xSBassets' loaded: {}",
+              outputException(e, true));
+          GameObjectRegistry::cleanUpRegistry();
+          m_root->reload(true);
+          m_rootLoader = Thread::invoke("Async root loader (fallback)", [this]() {
+            m_root->fullyLoad();
+          });
+          m_state = MainAppState::Splash;
+        } else {
+          throw;
+        }
       }
-    };
+    }
 
-    m_mainMixer->setUniverseClient(m_universeClient);
-    m_titleScreen = make_shared<TitleScreen>(m_playerStorage, m_mainMixer->mixer());
-    if (auto renderer = Application::renderer())
-      m_titleScreen->renderInit(renderer);
+    if (m_state >= MainAppState::Title) {
+      m_cinematicOverlay->stop();
+
+      initModProfileManager();
+
+      m_playerStorage = make_shared<PlayerStorage>(m_activePlayerStorageDir);
+      m_statistics = make_shared<Statistics>(m_activePlayerStorageDir, appController()->statisticsService());
+      m_universeClient = make_shared<UniverseClient>(m_playerStorage, m_statistics);
+
+      m_universeClient->setLuaCallbacks("input", LuaBindings::makeInputCallbacks());
+      m_universeClient->setLuaCallbacks("voice", LuaBindings::makeVoiceCallbacks());
+
+      // auto heldScriptPanes = makeObject<List<MainInterface::ScriptPaneInfo>>();
+
+      m_universeClient->playerReloadPreCallback() = [&](bool resetInterface) {
+        if (!resetInterface)
+          return;
+
+        // m_mainInterface->takeScriptPanes(*heldScriptPanes);
+        if (m_mainInterface)
+          m_mainInterface->clean();
+      };
+
+      m_universeClient->playerReloadCallback() = [&](bool resetInterface) {
+        // auto paneManager = m_mainInterface->paneManager();
+        // if (auto inventory = paneManager->registeredPane<InventoryPane>(MainInterfacePanes::Inventory))
+        //   inventory->clearChangedSlots();
+
+        if (m_mainInterface && resetInterface) {
+          m_mainInterface->reset();
+          // m_mainInterface->reviveScriptPanes(*heldScriptPanes);
+          // heldScriptPanes->clear();
+        }
+      };
+
+      m_mainMixer->setUniverseClient(m_universeClient);
+      m_titleScreen = make_shared<TitleScreen>(
+          m_playerStorage,
+          m_mainMixer->mixer(),
+          m_modProfileManager,
+          [this](SaveDirectories const& dirs) { switchSaveProfile(dirs); });
+      if (auto renderer = Application::renderer())
+        m_titleScreen->renderInit(renderer);
+
+      // FezzedOne: Whoops. Need to do this *after* the title screen is loaded.
+      const String modsErrorString = "^orange;Mods were not loaded.^reset;\n\nCheck ^cyan;xclient.log^reset; for errors, and also check if ^gray;Shift^reset; was held at startup. You can use the mod manager to disable problematic mods and reload.";
+
+      auto assets = m_root->assets();
+      if (assets->settings().loadedOnlyBase && m_errorScreen) {
+        try {
+          Maybe<String> localisedString;
+          if (assets->assetExists("/interface/xsb/localization.config"))
+            localisedString = assets->json("/interface/xsb/localization.config").optString("modsNotLoadedWarning");
+          m_errorScreen->setMessage(localisedString ? *localisedString : modsErrorString);
+        } catch (std::exception const& e) {
+          Logger::error("[xSB] Error occurred while loading localisation string, using fallback: {}", outputException(e, true));
+          m_errorScreen->setMessage(modsErrorString);
+        }
+      }
+    }
   }
 
   if (m_state == MainAppState::Title) {
@@ -976,9 +1073,9 @@ void ClientApplication::changeState(MainAppState newState) {
                                              toString(address->address()));
         m_titleScreen->setMultiPlayerPort(toString(address->port()));
         m_titleScreen->setMultiPlayerAccount(configuration->getPath("title.multiPlayerAccount").toString());
-        m_titleScreen->goToMultiPlayerSelectCharacter(false);
+        m_titleScreen->goToMultiPlayerConnect();
       } else {
-        m_titleScreen->goToMultiPlayerSelectCharacter(true);
+        m_titleScreen->goToMultiPlayerPrepare(true);
       }
     } else {
       m_titleScreen->setMultiPlayerAddress(configuration->getPath("title.multiPlayerAddress").toString());
@@ -1068,7 +1165,8 @@ void ClientApplication::changeState(MainAppState newState) {
     } else {
       if (!m_universeServer) {
         try {
-          m_universeServer = makeObject<UniverseServer>(m_root->toStoragePath("universe"));
+          String universeDir = m_activeUniverseStorageDir.empty() ? m_root->toStoragePath("universe") : m_activeUniverseStorageDir;
+          m_universeServer = makeObject<UniverseServer>(universeDir);
           m_universeServer->start();
         } catch (StarException const& e) {
           setError("Unable to start local server", e);
@@ -1118,13 +1216,113 @@ void ClientApplication::setError(String const& error, std::exception const& e) {
   changeState(MainAppState::Title);
 }
 
-void ClientApplication::updateMods(float dt) {
+void ClientApplication::updateMods(float dt, bool shiftHeld) {
   m_cinematicOverlay->update(dt);
   auto ugcService = appController()->userGeneratedContentService();
   if (ugcService && !m_skipWorkshop) {
+    // When the user has a saved mod list or active profile, boot with that exact mod list
+    // instead of auto-enabling/downloading every Steam Workshop subscription.
+    if (m_modProfileManager && m_modProfileManager->hasBootModSelection()) {
+      StringSet alreadyConfiguredWorkshopIds;
+      for (auto const& dir : m_root->configuredAssetDirectories()) {
+        if (auto wid = SteamWorkshopClient::extractWorkshopIdFromPath(dir))
+          alreadyConfiguredWorkshopIds.add(*wid);
+      }
+      auto configuredMods = m_modProfileManager->discoverMods(
+          m_root->configuredAssetDirectories(), {}, {}, false);
+      for (auto const& mod : configuredMods) {
+        if (mod.workshopId && !mod.workshopId->empty())
+          alreadyConfiguredWorkshopIds.add(*mod.workshopId);
+      }
+
+      StringSet desiredWorkshopIds = m_modProfileManager->bootEnabledWorkshopIds();
+      bool allNeededReady = true;
+      for (auto const& wid : desiredWorkshopIds) {
+        if (alreadyConfiguredWorkshopIds.contains(wid))
+          continue;
+        if (!ugcService->isContentInstalled(wid)) {
+          if (!m_bootWorkshopDownloadRequested.contains(wid)) {
+            m_bootWorkshopDownloadRequested.add(wid);
+            if (m_bootWorkshopDownloadStart == 0.0)
+              m_bootWorkshopDownloadStart = Time::monotonicTime();
+            if (ugcService->requestContentDownload(wid, true))
+              allNeededReady = false;
+          } else if (Time::monotonicTime() - m_bootWorkshopDownloadStart < 30.0) {
+            allNeededReady = false;
+          } else {
+            Logger::warn("ClientApplication: Exhausted 30-second timeout waiting to download Workshop mod '{}'; continuing without it", wid);
+          }
+        }
+      }
+      if (!allNeededReady)
+        return;
+
+      StringSet candidateWorkshopIds = StringSet::from(ugcService->subscribedContentIds());
+      for (auto const& wid : desiredWorkshopIds)
+        candidateWorkshopIds.add(wid);
+
+      StringList extraSearchRoots;
+      auto steamWorkshopDirectory = m_root->configuration()->get("steamWorkshopDirectory");
+      if (steamWorkshopDirectory.isType(Json::Type::String)) {
+        auto customWs = steamWorkshopDirectory.toString();
+        if (!customWs.empty())
+          extraSearchRoots.append(customWs);
+      }
+
+      StringList modDirectories;
+      StringSet seenModDirs;
+      for (auto const& contentId : candidateWorkshopIds.values().sorted()) {
+        if (alreadyConfiguredWorkshopIds.contains(contentId))
+          continue;
+        Maybe<String> contentDirectory = ugcService->contentDownloadDirectory(contentId);
+        if (!contentDirectory && !extraSearchRoots.empty())
+          contentDirectory = SteamWorkshopClient::findLocalWorkshopDirectory(contentId, extraSearchRoots);
+        if (contentDirectory && !seenModDirs.contains(*contentDirectory)) {
+          seenModDirs.add(*contentDirectory);
+          modDirectories.append(*contentDirectory);
+        }
+      }
+
+      auto allMods = m_modProfileManager->discoverMods(
+          m_root->configuredAssetDirectories(), modDirectories, {}, false);
+      StringSet disabledPaths = m_modProfileManager->computeBootDisabledPaths(allMods);
+
+      Logger::info("ClientApplication: Booting with saved mod list ({} Steam Workshop dirs discovered, {} sources disabled)",
+          modDirectories.size(), disabledPaths.size());
+      auto reloadResult = m_root->reloadModsGranular(modDirectories, disabledPaths);
+
+      auto configuration = m_root->configuration();
+      auto assets = m_root->assets();
+      if (reloadResult.assetDelta.addedSources.empty() || configuration->get("modsWarningShown").optBool().value()) {
+        changeState(MainAppState::Splash, shiftHeld);
+      } else {
+        configuration->set("modsWarningShown", true);
+        m_errorScreen->setMessage(assets->json("/interface.config:modsWarningMessage").toString());
+        changeState(MainAppState::ModsWarning, shiftHeld);
+      }
+      return;
+    }
+
     if (ugcService->triggerContentDownload()) {
+      // Avoid double-mounting Steam Workshop mods that are already present in boot assetDirectories.
+      StringSet alreadyConfiguredWorkshopIds;
+      for (auto const& dir : m_root->configuredAssetDirectories()) {
+        if (auto wid = SteamWorkshopClient::extractWorkshopIdFromPath(dir))
+          alreadyConfiguredWorkshopIds.add(*wid);
+      }
+      if (m_modProfileManager) {
+        auto configuredMods = m_modProfileManager->discoverMods(
+            m_root->configuredAssetDirectories(), {}, {}, false);
+        for (auto const& mod : configuredMods) {
+          if (mod.workshopId && !mod.workshopId->empty())
+            alreadyConfiguredWorkshopIds.add(*mod.workshopId);
+        }
+      }
+
       StringList modDirectories;
       for (auto contentId : ugcService->subscribedContentIds()) {
+        if (alreadyConfiguredWorkshopIds.contains(contentId))
+          continue;
         if (auto contentDirectory = ugcService->contentDownloadDirectory(contentId)) {
           Logger::info("Loading Steam Workshop item with ID '{}' from directory '{}'", contentId, *contentDirectory);
           modDirectories.append(*contentDirectory);
@@ -1135,7 +1333,7 @@ void ClientApplication::updateMods(float dt) {
 
       if (modDirectories.empty()) {
         Logger::info("No subscribed Steam Workshop content");
-        changeState(MainAppState::Splash);
+        changeState(MainAppState::Splash, shiftHeld);
       } else {
         Logger::info("Reloading to include all Steam Workshop content");
         Root::singleton().reloadWithMods(modDirectories);
@@ -1144,24 +1342,27 @@ void ClientApplication::updateMods(float dt) {
         auto assets = m_root->assets();
 
         if (configuration->get("modsWarningShown").optBool().value()) {
-          changeState(MainAppState::Splash);
+          changeState(MainAppState::Splash, shiftHeld);
         } else {
           configuration->set("modsWarningShown", true);
           m_errorScreen->setMessage(assets->json("/interface.config:modsWarningMessage").toString());
-          changeState(MainAppState::ModsWarning);
+          changeState(MainAppState::ModsWarning, shiftHeld);
         }
       }
     }
   } else {
     if (ugcService)
       Logger::info("Skipping Steam workshop content");
-    changeState(MainAppState::Splash);
+    changeState(MainAppState::Splash, shiftHeld);
   }
 }
 
-void ClientApplication::updateModsWarning(float dt) {
-  if (m_errorScreen->accepted())
-    changeState(MainAppState::Splash);
+void ClientApplication::updateModsWarning(float dt, bool shiftHeld) {
+  if (m_errorScreen->accepted() || shiftHeld) {
+    if (shiftHeld && !m_errorScreen->accepted())
+      m_root->configuration()->set("modsWarningShown", false);
+    changeState(MainAppState::Splash, shiftHeld);
+  }
 }
 
 void ClientApplication::updateSplash(float dt) {
@@ -1192,45 +1393,50 @@ void ClientApplication::updateTitle(float dt) {
   if (p2pNetworkingService)
     p2pNetworkingService->setActivityData("In Main Menu", {});
 
-  if (m_titleScreen->currentState() == TitleState::StartSinglePlayer) {
-    changeState(MainAppState::SinglePlayer);
+  if (m_titleScreen->currentState() == TitleState::MultiPlayerPrepare) {
+    if (!m_serverPrepareState)
+      beginMultiPlayerPrepare();
+    else
+      updateMultiPlayerPrepare();
 
-  } else if (m_titleScreen->currentState() == TitleState::StartMultiPlayer) {
-    if (!m_pendingMultiPlayerConnection || m_pendingMultiPlayerConnection->server.is<HostAddressWithPort>()) {
-      auto rawAddressString = m_titleScreen->multiPlayerAddress().trim();
-      bool forceLegacyConnection = false;
-      if (rawAddressString.beginsWith('@'))
-        forceLegacyConnection = true;
-      auto addressString = rawAddressString.trimBeg("@");
-      auto portString = m_titleScreen->multiPlayerPort().trim();
-      portString = portString.empty() ? toString(m_root->configuration()->get("gameServerPort").toUInt()) : portString;
-      if (auto port = maybeLexicalCast<uint16_t>(portString)) {
-        auto address = HostAddressWithPort::lookup(addressString, *port);
-        if (address.isLeft()) {
-          setError(address.left());
+  } else {
+    if (m_serverPrepareState)
+      cancelMultiPlayerPrepare();
+
+    if (m_titleScreen->currentState() == TitleState::StartSinglePlayer) {
+      changeState(MainAppState::SinglePlayer);
+
+    } else if (m_titleScreen->currentState() == TitleState::StartMultiPlayer) {
+      if (!m_pendingMultiPlayerConnection) {
+        auto rawAddressString = m_titleScreen->multiPlayerAddress().trim();
+        bool forceLegacyConnection = false;
+        if (rawAddressString.beginsWith('@'))
+          forceLegacyConnection = true;
+        auto addressString = rawAddressString.trimBeg("@");
+        auto portString = m_titleScreen->multiPlayerPort().trim();
+        portString = portString.empty() ? toString(m_root->configuration()->get("gameServerPort").toUInt()) : portString;
+        if (auto port = maybeLexicalCast<uint16_t>(portString)) {
+          auto address = HostAddressWithPort::lookup(addressString, *port);
+          if (address.isLeft()) {
+            setError(address.left());
+          } else {
+            m_pendingMultiPlayerConnection = PendingMultiPlayerConnection{
+                address.right(),
+                m_titleScreen->multiPlayerAccount(),
+                m_titleScreen->multiPlayerPassword(),
+                forceLegacyConnection};
+            changeState(MainAppState::MultiPlayer);
+          }
         } else {
-          m_pendingMultiPlayerConnection = PendingMultiPlayerConnection{
-              address.right(),
-              m_titleScreen->multiPlayerAccount(),
-              m_titleScreen->multiPlayerPassword(),
-              forceLegacyConnection};
-
-          auto configuration = m_root->configuration();
-          configuration->setPath("title.multiPlayerAddress", m_titleScreen->multiPlayerAddress());
-          configuration->setPath("title.multiPlayerPort", m_titleScreen->multiPlayerPort());
-          configuration->setPath("title.multiPlayerAccount", m_titleScreen->multiPlayerAccount());
-
-          changeState(MainAppState::MultiPlayer);
+          setError(strf("invalid port: {}", portString));
         }
       } else {
-        setError(strf("invalid port: {}", portString));
+        changeState(MainAppState::MultiPlayer);
       }
-    } else {
-      changeState(MainAppState::MultiPlayer);
-    }
 
-  } else if (m_titleScreen->currentState() == TitleState::Quit) {
-    changeState(MainAppState::Quit);
+    } else if (m_titleScreen->currentState() == TitleState::Quit) {
+      changeState(MainAppState::Quit);
+    }
   }
 }
 

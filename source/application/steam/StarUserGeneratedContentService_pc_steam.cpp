@@ -1,18 +1,18 @@
 #include "StarUserGeneratedContentService_pc_steam.hpp"
-#include "StarLogging.hpp"
 #include "StarLexicalCast.hpp"
+#include "StarLogging.hpp"
 
 namespace Star {
 
 SteamUserGeneratedContentService::SteamUserGeneratedContentService(PcPlatformServicesStatePtr)
-  : m_callbackDownloadResult(this, &SteamUserGeneratedContentService::onDownloadResult) {};
+    : m_callbackDownloadResult(this, &SteamUserGeneratedContentService::onDownloadResult) {};
 
 StringList SteamUserGeneratedContentService::subscribedContentIds() const {
   List<PublishedFileId_t> contentIds(SteamUGC()->GetNumSubscribedItems(), {});
   SteamUGC()->GetSubscribedItems(contentIds.ptr(), contentIds.size());
   return contentIds.transformed([](PublishedFileId_t id) {
-      return String(toString(id));
-    });
+    return String(toString(id));
+  });
 }
 
 Maybe<String> SteamUserGeneratedContentService::contentDownloadDirectory(String const& contentId) const {
@@ -52,9 +52,52 @@ bool SteamUserGeneratedContentService::triggerContentDownload() {
   return allDownloaded;
 }
 
+bool SteamUserGeneratedContentService::subscribeContent(String const& contentId) {
+  auto maybeId = maybeLexicalCast<PublishedFileId_t>(contentId);
+  if (!maybeId || *maybeId == 0)
+    return false;
+  SteamUGC()->SubscribeItem(*maybeId);
+  return true;
+}
+
+bool SteamUserGeneratedContentService::requestContentDownload(String const& contentId, bool highPriority) {
+  auto maybeId = maybeLexicalCast<PublishedFileId_t>(contentId);
+  if (!maybeId || *maybeId == 0)
+    return false;
+  uint32 itemState = SteamUGC()->GetItemState(*maybeId);
+  if ((itemState & k_EItemStateInstalled) && !(itemState & k_EItemStateNeedsUpdate)) {
+    m_currentDownloadState[*maybeId] = true;
+    return true;
+  }
+  bool started = SteamUGC()->DownloadItem(*maybeId, highPriority);
+  if (started)
+    m_currentDownloadState[*maybeId] = false;
+  return started;
+}
+
+bool SteamUserGeneratedContentService::isContentInstalled(String const& contentId) const {
+  auto maybeId = maybeLexicalCast<PublishedFileId_t>(contentId);
+  if (!maybeId || *maybeId == 0)
+    return false;
+  uint32 itemState = SteamUGC()->GetItemState(*maybeId);
+  return (itemState & k_EItemStateInstalled) != 0 && (itemState & k_EItemStateDownloading) == 0;
+}
+
+Maybe<std::pair<uint64_t, uint64_t>> SteamUserGeneratedContentService::contentDownloadProgress(String const& contentId) const {
+  auto maybeId = maybeLexicalCast<PublishedFileId_t>(contentId);
+  if (!maybeId || *maybeId == 0)
+    return {};
+  uint64 downloaded = 0;
+  uint64 total = 0;
+  if (SteamUGC()->GetItemDownloadInfo(*maybeId, &downloaded, &total))
+    // FezzedOne: Apparently, MSVC needs a little hand-holding here.
+    return std::pair<uint64_t, uint64_t>{downloaded, total};
+  return {};
+}
+
 void SteamUserGeneratedContentService::onDownloadResult(DownloadItemResult_t* result) {
   m_currentDownloadState[result->m_nPublishedFileId] = true;
 }
 
 
-}
+} // namespace Star

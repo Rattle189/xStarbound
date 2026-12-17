@@ -1,6 +1,7 @@
 #ifndef STAR_ROOT_HPP
 #define STAR_ROOT_HPP
 
+#include "StarAssetDatabaseClassifier.hpp"
 #include "StarAssets.hpp"
 #include "StarConfiguration.hpp"
 #include "StarJson.hpp"
@@ -112,17 +113,51 @@ public:
 
   ~Root();
 
+  struct GranularReloadResult {
+    AssetDelta assetDelta;
+    RootDatabaseMask dirtyDatabaseMask = 0;
+    size_t resetDatabaseCount = 0;
+    bool triggeredReloadListeners = false;
+    double totalElapsedMs = 0.0;
+  };
+
   // Clears existing Root members, allowing them to be loaded fresh from disk.
-  void reload();
+  // FezzedOne: `baseOnly` argument must be passed here to ensure it's always
+  // noticed before any listeners that might ask for `Root::assets` get invoked.
+  void reload(bool baseOnly = false);
 
   // Reloads with the given mod sources applied on top of the base mod source
   // specified in the settings.  Mods in the base mod source will override mods
   // in the given mod sources
   void reloadWithMods(StringList modDirectories);
 
+  // Dynamically adds/removes asset sources and invalidates ONLY the affected
+  // cache entries and Root databases without reloading untouched mods/databases.
+  GranularReloadResult reloadModsGranular(
+      StringList modDirectories, StringSet disabledAssetSources = {}, bool checkFilesystem = false, bool disableAll = false);
+
+  // Granularly applies a set of disabled mod source paths while keeping current mod directories.
+  GranularReloadResult setDisabledAssetSources(StringSet disabledAssetSources);
+
+  // FezzedOne: Reloads to only `base` and `xSBassets`, disabling all other asset sources. Used for graceful mod load error handling.
+  GranularReloadResult reloadOnlyBase();
+
+  // Granularly reloads a single modified asset source in place (useful during mod development).
+  GranularReloadResult reloadSingleAssetSource(String const& sourcePath);
+
+  // Re-scans mod directories and validates open .pak/directory sources against disk.
+  GranularReloadResult reloadModsFromFilesystem();
+
+  StringSet disabledAssetSources();
+  StringList configuredAssetDirectories() const;
+  StringList modDirectories();
+
+  // Reads only _metadata / .metadata (or pak index metadata) without recursively walking directory contents.
+  static JsonObject readAssetSourceMetadata(String const& sourcePath);
+
   // Ensures all Root members are loaded without waiting for them to be auto
   // loaded.
-  void fullyLoad();
+  void fullyLoad(bool loadOnlyBase = false);
 
   // Add a listener that will be called on Root reload.  Automatically managed,
   // if the listener is destroyed then it will automatically be removed from
@@ -142,7 +177,7 @@ public:
   // All of the Root member accessors are safe to call at any time after Root
   // initialization, if they are not loaded they will load before returning.
 
-  virtual AssetsConstPtr assets() override;
+  virtual AssetsConstPtr assets(bool loadOnlyBase = false) override;
   virtual ConfigurationPtr configuration() override;
 
   ObjectDatabaseConstPtr objectDatabase();
@@ -194,11 +229,15 @@ public:
   void hotReload();
 
 private:
-  static StringList scanForAssetSources(StringList const& directories);
+  static StringList scanForAssetSources(StringList const& directories, StringSet const& disabledSources = {}, bool disableAll = false);
+  void resetDirtyDatabases(RootDatabaseMask dirtyMask, size_t& resetCount);
   template <typename T, typename... Params>
   static shared_ptr<T> loadMember(shared_ptr<T>& ptr, Mutex& mutex, char const* name, Params&&... params);
   template <typename T>
   static shared_ptr<T> loadMemberFunction(shared_ptr<T>& ptr, Mutex& mutex, char const* name, function<shared_ptr<T>()> loadFunction);
+
+  // bool baseOnly();
+  bool setBaseOnly(bool baseOnly);
 
   // m_configurationMutex must be held when calling
   void writeConfig();
@@ -209,6 +248,7 @@ private:
 
   Mutex m_modsMutex;
   StringList m_modDirectories;
+  StringSet m_disabledAssetSources;
 
   ListenerGroup m_reloadListeners;
 
@@ -346,6 +386,9 @@ private:
 
   CollectionDatabasePtr m_collectionDatabase;
   Mutex m_collectionDatabaseMutex;
+
+  // FezzedOne: Whether only the base assets are loaded. This one is behind the `m_assetsMutex`.
+  bool m_baseOnly;
 };
 
 } // namespace Star

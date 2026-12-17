@@ -1,17 +1,19 @@
 #ifndef STAR_CLIENT_APPLICATION_HPP
 #define STAR_CLIENT_APPLICATION_HPP
 
-#include "StarUniverseServer.hpp"
-#include "StarUniverseClient.hpp"
-#include "StarWorldPainter.hpp"
-#include "StarGameTypes.hpp"
-#include "StarMainInterface.hpp"
-#include "StarMainMixer.hpp"
-#include "StarTitleScreen.hpp"
-#include "StarErrorScreen.hpp"
 #include "StarCinematic.hpp"
+#include "StarErrorScreen.hpp"
+#include "StarGameTypes.hpp"
 #include "StarKeyBindings.hpp"
 #include "StarMainApplication.hpp"
+#include "StarMainInterface.hpp"
+#include "StarMainMixer.hpp"
+#include "StarModProfileManager.hpp"
+#include "StarServerModSync.hpp"
+#include "StarTitleScreen.hpp"
+#include "StarUniverseClient.hpp"
+#include "StarUniverseServer.hpp"
+#include "StarWorldPainter.hpp"
 
 namespace Star {
 
@@ -30,7 +32,7 @@ protected:
 
   virtual void processInput(InputEvent const& event) override;
 
-  virtual void update() override;
+  virtual void update(bool shiftHeld = false) override;
   virtual void render() override;
 
   virtual void getAudioData(int16_t* stream, size_t len) override;
@@ -81,16 +83,25 @@ private:
     bool forceLegacyConnection = false;
   };
 
-  void changeState(MainAppState newState);
+  void changeState(MainAppState newState, bool shiftHeld = false);
   void setError(String const& error);
   void setError(String const& error, std::exception const& e);
 
-  void updateMods(float dt);
-  void updateModsWarning(float dt);
+  void updateMods(float dt, bool shiftHeld = false);
+  void updateModsWarning(float dt, bool shiftHeld = false);
   void updateSplash(float dt);
   void updateError(float dt);
   void updateTitle(float dt);
   void updateRunning(float dt);
+
+  void initBootModSelection();
+  void initModProfileManager();
+  void switchSaveProfile(SaveDirectories const& dirs);
+  void beginMultiPlayerPrepare();
+  void updateMultiPlayerPrepare();
+  void cancelMultiPlayerPrepare();
+  void applyServerModSyncPlan(ServerModSyncPlan const& plan, ServerModList const& serverList);
+  void finishMultiPlayerPrepare();
 
   bool isActionTaken(InterfaceAction action) const;
   bool isActionTakenEdge(InterfaceAction action) const;
@@ -145,16 +156,40 @@ private:
   Maybe<PendingMultiPlayerConnection> m_pendingMultiPlayerConnection;
   Maybe<HostAddressWithPort> m_currentRemoteJoin;
 
+  struct ServerPrepareState {
+    enum class Phase {
+      Probing,
+      AwaitingSecurityWarning,
+      DownloadingWorkshopMods
+    };
+    Phase phase = Phase::Probing;
+    String displayAddress;
+    bool skipConnectionScreen = false;
+    ThreadFunction<ServerModProbeResult> probeThread;
+    ServerModList serverModList;
+    ServerModSyncPlan syncPlan;
+    StringList pendingWorkshopDownloads;
+    double downloadStartTime = 0.0;
+  };
+  ModProfileManagerPtr m_modProfileManager;
+  String m_activePlayerStorageDir;
+  String m_activeUniverseStorageDir;
+  shared_ptr<ServerPrepareState> m_serverPrepareState;
+  StringSet m_bootWorkshopDownloadRequested;
+  double m_bootWorkshopDownloadStart = 0.0;
+
   bool m_skipWorkshop = false;
   unsigned m_framesSkipped = 0;
 
   ListenerPtr m_reloadListener;
+  bool m_reloadFailed = false;
+  bool m_errorScreenReloadPending = false;
   StringMap<PostProcessGroup> m_postProcessGroups;
   List<PostProcessLayer> m_postProcessLayers;
   StringMap<size_t> m_labelledPostProcessLayers;
   bool m_forceStaticCacheRebuild = true;
 };
 
-}
+} // namespace Star
 
 #endif

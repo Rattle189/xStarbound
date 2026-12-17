@@ -83,7 +83,7 @@ Root& Root::singleton() {
     return *ptr;
 }
 
-Root::Root(Settings settings) {
+Root::Root(Settings settings) : m_baseOnly(false) {
   Root* oldRoot = nullptr;
   if (!s_singleton.compare_exchange_strong(oldRoot, this))
     throw RootException("Singleton Root has been constructed twice");
@@ -209,7 +209,7 @@ Root::~Root() {
   s_singleton.store(nullptr);
 }
 
-void Root::reload() {
+void Root::reload(bool baseOnly) {
   ZoneScoped;
   Logger::info("Root: Reloading from disk");
 
@@ -338,6 +338,10 @@ void Root::reload() {
     GameObjectRegistry::cleanUpRegistry();
   }
 
+  // FezzedOne: Tell listeners to get only base assets if they load assets.
+  volatile bool _ = setBaseOnly(baseOnly);
+  (void)_;
+
   m_reloadListeners.trigger();
 }
 
@@ -355,19 +359,32 @@ void Root::hotReload() {
 }
 
 void Root::reloadWithMods(StringList modDirectories) {
-  MutexLocker locker(m_modsMutex);
-  m_modDirectories = std::move(modDirectories);
-  reload();
+  StringSet disabled;
+  {
+    MutexLocker locker(m_modsMutex);
+    disabled = m_disabledAssetSources;
+  }
+  bool assetsLoaded = false;
+  {
+    MutexLocker locker(m_assetsMutex);
+    assetsLoaded = (bool)m_assets;
+  }
+  if (assetsLoaded) {
+    reloadModsGranular(std::move(modDirectories), std::move(disabled));
+  } else {
+    MutexLocker locker(m_modsMutex);
+    m_modDirectories = std::move(modDirectories);
+  }
 }
 
-void Root::fullyLoad() {
+void Root::fullyLoad(bool loadOnlyBase) {
   ZoneScoped;
   auto workerPool = WorkerPool("Root::fullyLoad", RootLoadThreads);
   List<WorkerPoolHandle> loaders;
 
   loaders.reserve(40);
 
-  loaders.append(workerPool.addWork(swallow(bind(&Root::assets, this))));
+  loaders.append(workerPool.addWork(swallow(bind(&Root::assets, this, loadOnlyBase))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::configuration, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::codexDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::behaviorDatabase, this))));
@@ -438,14 +455,80 @@ String Root::toStoragePath(String const& path) const {
   return File::relativeTo(m_settings.storageDirectory, File::convertDirSeparators(path));
 }
 
-AssetsConstPtr Root::assets() {
-  return loadMemberFunction<Assets>(m_assets, m_assetsMutex, "Assets", [this]() {
-    StringList assetDirectories = m_settings.assetDirectories;
-    assetDirectories.appendAll(m_modDirectories);
+// bool Root::baseOnly() {
+//   MutexLocker locker(m_assetsMutex);
+//   return m_baseOnly;
+// }
 
-    auto assets = make_shared<Assets>(m_settings.assetsSettings, scanForAssetSources(assetDirectories));
-    Logger::info("Assets digest is {}", hexEncode(assets->digest()));
-    return assets;
+bool Root::setBaseOnly(bool baseOnly) {
+  MutexLocker locker(m_assetsMutex);
+  bool changed = m_baseOnly != baseOnly;
+  m_baseOnly = baseOnly;
+  return changed;
+}
+
+AssetsConstPtr Root::assets(bool loadOnlyBase) {
+  // Read optional runtime config override before locking m_assetsMutex (preserving canonical lock order).
+  Maybe<bool> releaseHandlesOverride;
+  if (auto cfg = configuration())
+    releaseHandlesOverride = cfg->get("releaseAssetFileHandles").optBool();
+
+  // FezzedOne: Sets `m_baseOnly` for this asset load to force mods to not be loaded. Flips back after `Assets` get loaded (or loading fails).
+  if (loadOnlyBase) {
+    volatile bool _ = setBaseOnly(true);
+    (void)_;
+  }
+
+  return loadMemberFunction<Assets>(m_assets, m_assetsMutex, "Assets", [this, releaseHandlesOverride]() {
+    if (!m_baseOnly) {
+      try {
+        m_baseOnly = false;
+        StringList assetDirectories = m_settings.assetDirectories;
+        StringSet disabledSources;
+        {
+          MutexLocker locker(m_modsMutex);
+          assetDirectories.appendAll(m_modDirectories);
+          disabledSources = m_disabledAssetSources;
+        }
+
+        Assets::Settings effectiveSettings = m_settings.assetsSettings;
+        if (releaseHandlesOverride)
+          effectiveSettings.releaseAssetFileHandles = *releaseHandlesOverride;
+        effectiveSettings.loadedOnlyBase = false;
+
+        auto assets = make_shared<Assets>(effectiveSettings, scanForAssetSources(assetDirectories, disabledSources));
+        Logger::info("Assets digest is {}", hexEncode(assets->digest()));
+        return assets;
+      } catch (std::exception const& e) {
+        m_baseOnly = false;
+        Logger::error("[xSB] Exception thrown while loading all assets, loading only 'base' and 'xSBassets': {}", outputException(e, true));
+        StringList assetDirectories = m_settings.assetDirectories;
+        Assets::Settings effectiveSettings = m_settings.assetsSettings;
+
+        if (releaseHandlesOverride)
+          effectiveSettings.releaseAssetFileHandles = *releaseHandlesOverride;
+        effectiveSettings.loadedOnlyBase = true;
+
+        // FezzedOne: Allowed to throw a fatal exception here if loading only the base and xStarbound assets causes any issues.
+        auto assets = make_shared<Assets>(effectiveSettings, scanForAssetSources(assetDirectories, StringSet{}, true));
+        Logger::info("Assets digest is {}", hexEncode(assets->digest()));
+        return assets;
+      }
+    } else {
+      m_baseOnly = false;
+      Logger::info("[xSB] Loading only 'base' and 'xSBassets'");
+      StringList assetDirectories = m_settings.assetDirectories;
+      Assets::Settings effectiveSettings = m_settings.assetsSettings;
+
+      if (releaseHandlesOverride)
+        effectiveSettings.releaseAssetFileHandles = *releaseHandlesOverride;
+      effectiveSettings.loadedOnlyBase = true;
+
+      // FezzedOne: Allowed to throw a fatal exception here if loading only the base and xStarbound assets causes any issues.
+      auto assets = make_shared<Assets>(effectiveSettings, scanForAssetSources(assetDirectories, StringSet{}, true));
+      Logger::info("Assets digest is {}", hexEncode(assets->digest()));
+      return assets;
+    }
   });
 }
 
@@ -640,7 +723,7 @@ CollectionDatabaseConstPtr Root::collectionDatabase() {
   return loadMember(m_collectionDatabase, m_collectionDatabaseMutex, "CollectionDatabase");
 }
 
-StringList Root::scanForAssetSources(StringList const& directories) {
+StringList Root::scanForAssetSources(StringList const& directories, StringSet const& disabledSources, bool disableAll) {
   struct AssetSource {
     String path;
     Maybe<String> name;
@@ -657,6 +740,8 @@ StringList Root::scanForAssetSources(StringList const& directories) {
   // sources comes from the scanning order here, and then alphabetically by the
   // file / directory name
 
+  if (disableAll) Logger::info("Root: Skipping all asset sources except 'base' and 'xSBassets'");
+
   for (auto const& directory : directories) {
     if (!File::isDirectory(directory)) {
       Logger::info("Root: Skipping asset directory '{}', directory not found", directory);
@@ -665,22 +750,48 @@ StringList Root::scanForAssetSources(StringList const& directories) {
 
     Logger::info("Root: Scanning for asset sources in directory '{}'", directory);
 
-    for (auto entry : File::dirList(directory, true).sorted()) {
-      AssetSourcePtr source;
+    List<pair<String, bool>> entries;
+    try {
+      entries = File::dirList(directory, true).sorted();
+    } catch (IOException const& e) {
+      Logger::warn("Root: Failed to list asset directory '{}': {}", directory, e.what());
+      continue;
+    }
+
+    for (auto entry : entries) {
       auto fileName = File::relativeTo(directory, entry.first);
-      if (entry.first.beginsWith(".") || entry.first.beginsWith("_"))
+      if (entry.first.beginsWith(".") || entry.first.beginsWith("_")) {
         Logger::info("Root: Skipping hidden '{}' in asset directory", entry.first);
-      else if (entry.second)
-        source = make_shared<DirectoryAssetSource>(fileName);
-      else if (entry.first.endsWith(".pak"))
-        source = make_shared<PackedAssetSource>(fileName);
-      else
-        Logger::warn("Root: Unrecognised file in asset directory '{}', skipping", entry.first);
-
-      if (!source)
         continue;
+      }
+      if (!entry.second && !entry.first.endsWith(".pak")) {
+        Logger::warn("Root: Unrecognised file in asset directory '{}', skipping", entry.first);
+        continue;
+      }
 
-      auto metadata = source->metadata();
+      FileIdentity srcId = File::fileIdentity(fileName);
+      if (!srcId.exists || srcId.deletePending) {
+        Logger::warn("Root: Skipping missing or delete-pending asset source '{}'", fileName);
+        continue;
+      }
+
+      JsonObject metadata;
+      try {
+        metadata = readAssetSourceMetadata(fileName);
+      } catch (StarException const& e) {
+        Logger::warn("Root: Failed to read metadata for asset source '{}': {}", fileName, outputException(e, false));
+        continue;
+      }
+
+      // Skip user-disabled mod sources, while always preserving mandatory core sources ("base", "xSBassets").
+      Maybe<String> quickName;
+      if (auto nameJson = metadata.ptr("name"))
+        quickName = nameJson->isType(Json::Type::String) ? nameJson->toString() : nameJson->repr();
+      bool isCoreSource = quickName && (*quickName == "base" || *quickName == "xSBassets");
+      if (!isCoreSource && (disableAll || disabledSources.contains(fileName))) {
+        if (!disableAll) Logger::info("Root: Skipping disabled asset source '{}'", fileName);
+        continue;
+      }
 
       auto assetSource = make_shared<AssetSource>();
       // FezzedOne: Get rid of crashes from invalid or bad metadata.
@@ -776,8 +887,8 @@ StringList Root::scanForAssetSources(StringList const& directories) {
                 needsSubstitutionCheck = false;
               }
             } else {
-              Logger::warn("Root: Skipping duplicate asset source '{}' named '{}', previous source '{}' named '{}' substituting as '{}' has higher priority",
-                  assetSource->path, assetSource->name.value("<unnamed>"), oldAssetSource->path, oldAssetSource->name.value("<unnamed>"), substitute);
+              Logger::warn("Root: Skipping duplicate asset source '{}' named '{}' substituting as '{}', previous source '{}' named '{}' has higher priority",
+                  assetSource->path, assetSource->name.value("<unnamed>"), substitute, oldAssetSource->path, oldAssetSource->name.value("<unnamed>"));
             }
           } else {
             Logger::info("Root: Asset source '{}' named '{}' substituting as '{}'",
@@ -793,6 +904,42 @@ StringList Root::scanForAssetSources(StringList const& directories) {
     }
   }
 
+  // When user-disabled mods are present (e.g. toggling non-local mods off or switching
+  // profiles/server modlists), gracefully cascade-skip any remaining enabled mod whose
+  // required dependency is disabled or missing instead of aborting the reload.
+  // FezzedOne: Skipped check for configured disabled asset sources. This prevents mods
+  // from doing the whole 'stop your game from loading if a dependency is missing' thing.
+  // if (!disabledSources.empty()) {
+  bool prunedAny = true;
+  while (prunedAny) {
+    prunedAny = false;
+    for (auto it = assetSources.begin(); it != assetSources.end();) {
+      auto const& src = *it;
+      Maybe<String> missingReq;
+      for (auto const& req : src->requires_) {
+        if (!namedSources.contains(req)) {
+          missingReq = req;
+          break;
+        }
+      }
+      if (missingReq) {
+        Logger::warn("Root: Auto-skipping asset source '{}' because required dependency '{}' is disabled or missing",
+            src->name ? *src->name : src->path, *missingReq);
+        if (src->name && namedSources.value(*src->name) == src)
+          namedSources.remove(*src->name);
+        for (auto const& sub : src->substitutes) {
+          if (namedSources.value(sub) == src)
+            namedSources.remove(sub);
+        }
+        it = assetSources.erase(it);
+        prunedAny = true;
+      } else {
+        ++it;
+      }
+    }
+  }
+  // }
+
   // Then, order asset sources so that lower priority assets come before higher
   // priority ones
 
@@ -803,13 +950,25 @@ StringList Root::scanForAssetSources(StringList const& directories) {
   // Finally, sort asset sources so that sources that have dependencies come
   // after their dependencies.
 
-  HashSet<shared_ptr<AssetSource>> workingSet;
+  OrderedHashSet<shared_ptr<AssetSource>> workingSet;
   OrderedHashSet<shared_ptr<AssetSource>> dependencySortedSources;
 
   function<void(shared_ptr<AssetSource>)> dependencySortVisit;
   dependencySortVisit = [&](shared_ptr<AssetSource> source) {
-    if (workingSet.contains(source))
-      throw StarException("Asset dependencies form a cycle");
+    // FezzedOne: Graceful dependency cycle handling.
+    if (workingSet.contains(source)) {
+      String workingSetString;
+      bool foundCulprit = false;
+      for (auto const& sourceToList : workingSet) {
+        if (sourceToList == source) foundCulprit = true;
+        if (!foundCulprit) continue;
+        workingSetString += strf("\n  '{}' at '{}'", sourceToList->name.value("<unnamed>"), sourceToList->path);
+      }
+      Logger::warn("[xSB] Root: Asset dependencies form a cycle; ignoring detected circular dependency loop. Affected asset sources may be loaded out of expected dependency order. "
+                   "Check the following asset sources for circular dependencies, includes or substitutions: {}",
+          workingSetString);
+      return;
+    }
 
     if (dependencySortedSources.contains(source))
       return;
@@ -874,10 +1033,10 @@ StringList Root::scanForAssetSources(StringList const& directories) {
   }
 
   if (!baseAssetsFound)
-    throw StarException("Root: Base game assets not found! Make sure xStarbound is correctly installed.");
+    throw StarException("Root: Base game assets not found (or loaded)! Make sure xStarbound is correctly installed.");
 
   if (!xSbAssetsFound)
-    throw StarException("Root: xStarbound assets not found! Make sure xStarbound is correctly installed.");
+    throw StarException("Root: xStarbound assets not found (or loaded)! Make sure xStarbound is correctly installed.");
 
   return sourcePaths;
 }

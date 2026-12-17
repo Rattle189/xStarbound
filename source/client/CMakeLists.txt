@@ -11,6 +11,7 @@ configure_file(xclient.rc.in ${CMAKE_CURRENT_BINARY_DIR}/xclient.rc @ONLY)
 add_executable(xclient WIN32
         StarClientApplication.cpp
         StarClientApplication.hpp
+        StarClientModSync.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/xclient.rc
 )
 
@@ -36,6 +37,12 @@ add_custom_command(TARGET xclient POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_BINARY_DIR}/xsbinit.config.build" "$<TARGET_FILE_DIR:xclient>/xsbinit.config"
 )
 
+if(STAR_ENABLE_STEAM_INTEGRATION)
+    add_custom_command(TARGET xclient POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy "${PROJECT_SOURCE_DIR}/scripts/steam_appid.txt" "$<TARGET_FILE_DIR:xclient>/steam_appid.txt"
+    )
+endif()
+
 # Also copy Steam/Discord SDK libraries over to the build dir on Windows. UNIX has RPATH for this.
 if (STAR_SYSTEM_WINDOWS)
     if(STAR_ENABLE_DISCORD_INTEGRATION)
@@ -56,21 +63,24 @@ install(TARGETS xclient
         COMPONENT Client
 )
 
-# Install any linked, non-system libraries alongside the game executable.
-# This will include vcpkg-provided libraries, as they're residing in the binary dir.
-string(REGEX REPLACE "([][+.*()^])" "\\\\\\1" _regex_source_dir "${PROJECT_SOURCE_DIR}")
-string(REGEX REPLACE "([][+.*()^])" "\\\\\\1" _regex_binary_dir "${PROJECT_BINARY_DIR}")
-install(RUNTIME_DEPENDENCY_SET STAR_RUNTIME_DEPS
-        PRE_EXCLUDE_REGEXES
-            "libSDL2-2\.0\.so.*" # Only debug SDL2 library will be installed on Linux!
-            "api-ms-" "ext-ms-" # Virtual Windows runtime DLLs
-        POST_INCLUDE_REGEXES "^${_regex_source_dir}/client/.+" "^${_regex_binary_dir}/client/.+"
-        POST_EXCLUDE_REGEXES ".*"
-        LIBRARY DESTINATION ${STAR_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${STAR_INSTALL_LIBDIR}
-        FRAMEWORK DESTINATION ${STAR_INSTALL_LIBDIR}
-        COMPONENT Libraries
-)
+# All libraries come from the system package manager on FreeBSD, so there is nothing to bundle.
+if(NOT STAR_SYSTEM_FREEBSD)
+    # Install any linked, non-system libraries alongside the game executable.
+    # This will include vcpkg-provided libraries, as they're residing in the binary dir.
+    string(REGEX REPLACE "([][+.*()^])" "\\\\\\1" _regex_source_dir "${PROJECT_SOURCE_DIR}")
+    string(REGEX REPLACE "([][+.*()^])" "\\\\\\1" _regex_binary_dir "${PROJECT_BINARY_DIR}")
+    install(RUNTIME_DEPENDENCY_SET STAR_RUNTIME_DEPS
+            PRE_EXCLUDE_REGEXES
+                "libSDL2-2\.0\.so.*" # Only debug SDL2 library will be installed on Linux!
+                "api-ms-" "ext-ms-" # Virtual Windows runtime DLLs
+            POST_INCLUDE_REGEXES "^${_regex_source_dir}/client/.+" "^${_regex_binary_dir}/client/.+"
+            POST_EXCLUDE_REGEXES ".*"
+            LIBRARY DESTINATION ${STAR_INSTALL_LIBDIR}
+            RUNTIME DESTINATION ${STAR_INSTALL_LIBDIR}
+            FRAMEWORK DESTINATION ${STAR_INSTALL_LIBDIR}
+            COMPONENT Libraries
+    )
+endif()
 
 if(STAR_ENABLE_STEAM_INTEGRATION)
     install(FILES
