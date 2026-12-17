@@ -15,6 +15,7 @@
 #   XSB_TARGET=full|server   XSB_COMPILER=clang|gcc   XSB_ALLOCATOR=rpmalloc|jemalloc|mimalloc|system
 #   XSB_DEPS=system|vcpkg    XSB_BUILD_TYPE=Release|RelWithDebInfo|Debug
 #   XSB_STEAM=y|n  XSB_DISCORD=y|n  XSB_QT_TOOLS=y|n  XSB_STATIC_LIBSTDCXX=y|n
+#   XSB_DISCORD_APP_ID=<number>     (Discord application ID for Rich Presence; default 1581695058623594530)
 #   SB_INSTALL=/path/to/Starbound   (fills in `${sbInstall}`; set to "none" to skip installing)
 #   VCPKG_ROOT=/path/to/vcpkg       (only for vcpkg builds; defaults to ~/.local/opt/vcpkg)
 
@@ -230,10 +231,30 @@ askChoice buildType "Which build type?" "${XSB_BUILD_TYPE:-Release}" \
   "Debug|Slow, for debugging"
 
 # 6. Client-only features. These options are forced OFF by CMake when the client isn't built.
-steam=OFF; discord=OFF; qtTools=OFF
+steam=OFF; discord=OFF; qtTools=OFF; discordAppId=''
 if [ "$target" = full ]; then
   askYesNo steam "Enable Steam integration?" "${XSB_STEAM:-y}"
   askYesNo discord "Enable Discord integration?" "${XSB_DISCORD:-n}"
+
+  # The Discord application ID goes into STAR_DISCORD_APPLICATION_ID, which Rich Presence uses as its client
+  # ID. It's a public ID, not a secret. Blank means this fork's app.
+  if [ "$discord" = ON ]; then
+    defaultDiscordAppId=1581695058623594530
+    echo
+    while true; do
+      readAnswer "${bold}Discord application ID${reset} [default: ${XSB_DISCORD_APP_ID:-$defaultDiscordAppId}]:" \
+        "${XSB_DISCORD_APP_ID:-$defaultDiscordAppId}"
+      discordAppId="${REPLY//[[:space:]]/}"
+      [ -n "$discordAppId" ] || discordAppId="$defaultDiscordAppId"
+      # CMake wants a positive integer and the code stores it in a uint64_t (max 18446744073709551615).
+      if [[ "$discordAppId" =~ ^[1-9][0-9]{0,19}$ ]] &&
+        { [ "${#discordAppId}" -lt 20 ] || [[ "$discordAppId" < 18446744073709551616 ]]; }; then
+        break
+      fi
+      warn "'$discordAppId' isn't a valid Discord application ID (a positive number, like $defaultDiscordAppId)."
+      [ "$useDefaults" = no ] || die "Invalid XSB_DISCORD_APP_ID: $discordAppId"
+    done
+  fi
   askYesNo qtTools "Build the Qt tools (mod_uploader etc., needs Qt 6.7+)?" "${XSB_QT_TOOLS:-n}"
 fi
 
@@ -337,6 +358,10 @@ if [ -n "$sbInstall" ]; then
   cmakeOptions+=(-DCMAKE_INSTALL_PREFIX="$sbInstall")
 fi
 
+if [ -n "$discordAppId" ]; then
+  cmakeOptions+=(-DSTAR_DISCORD_APPLICATION_ID="$discordAppId")
+fi
+
 if [ "$deps" = vcpkg ]; then
   buildDir="$srcDir/cmake-build-linux-$arch"
   configure=(cmake --fresh --preset "linux-vcpkg-$arch" "${cmakeOptions[@]}")
@@ -359,7 +384,7 @@ printf '  %-14s %s\n' \
   "Build type:" "$buildType" \
   "Build dir:" "$buildDir"
 if [ "$target" = full ]; then
-  printf '  %-14s %s\n' "Steam:" "$steam" "Discord:" "$discord" "Qt tools:" "$qtTools"
+  printf '  %-14s %s\n' "Steam:" "$steam" "Discord:" "$discord${discordAppId:+ (app ID $discordAppId)}" "Qt tools:" "$qtTools"
 fi
 [ "$staticLibstdcxx" = OFF ] || printf '  %-14s %s\n' "Static libstdc++:" "ON"
 printf '  %-14s %s\n' "Install to:" "${sbInstall:-(not installing)}"
