@@ -137,7 +137,7 @@ Json const BaseDefaultConfiguration = Json::parseJson(R"JSON(
       "terrariaPreview" : false,
 
       "streamWorkshopMods" : true,
-      "serverWorkshopMods" : [],
+      "serverWorkshopMods" : null,
       "serverWorkshopCollection" : "",
       "trustedModServers" : {},
       "steamWorkshopDirectory" : ""
