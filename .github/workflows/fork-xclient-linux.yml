@@ -1,0 +1,82 @@
+name: Fork xClient (Linux)
+
+# Fork-only workflow for Rattle189/xStarbound. It builds the Linux x86_64 xClient from the newest commit on
+# `main` and nothing else. It lives on the `client-build` branch so that `main` carries no fork-only CI files.
+#
+# To build again, run it by hand. The `ref` input picks another branch or tag. A push to `client-build` that
+# changes this file also starts a build of `main`.
+
+on:
+  push:
+    branches:
+      - "client-build"
+    paths:
+      - ".github/workflows/fork-xclient-linux.yml"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or tag to build"
+        required: false
+        default: "main"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-xclient-linux-${{ inputs.ref || 'main' }}
+  cancel-in-progress: true
+
+jobs:
+  linux-client:
+    name: Linux x86_64 Client
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build build-essential patchelf '^libxcb.*-dev' libx11-xcb-dev libglu1-mesa-dev libxrender-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libegl1-mesa-dev
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || 'main' }}
+          submodules: "recursive"
+
+      - name: Show Built Commit
+        run: git log -1 --format='Building %H (%s)' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Configure CMake
+        run: |
+          cmake --preset "linux-vcpkg-x86_64" \
+            -DSTAR_BUILD_QT_TOOLS=OFF \
+            -DBUILD_TESTING=OFF \
+            -DPACKAGE_XSB_ASSETS=ON \
+            -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/xclient-install"
+          # Clean up vcpkg temp dirs to save space
+          rm -Rf "${VCPKG_INSTALLATION_ROOT}/buildtrees/"* "${VCPKG_INSTALLATION_ROOT}/downloads/"*
+
+      - name: Build Release
+        run: cmake --build --preset "linux-vcpkg-x86_64-release"
+
+      - name: Install
+        run: |
+          cmake --install cmake-build-linux-x86_64 --config Release
+          bin="$(dirname "$(find xclient-install -type f -name xclient -perm -u+x | head -n 1)")"
+          cp scripts/linux/xclient.sh "$bin/"
+          # xclient fails to start with a Steam library older than the SDK it was built against, so always ship the matching one.
+          cp source/extern/steam/lib/linux/x86_64/libsteam_api.so "$bin/"
+          echo "Installed layout:"
+          find xclient-install -maxdepth 2 | sort
+          echo "Dynamic libraries xclient needs:"
+          ldd "$bin/xclient"
+
+      # Packed as a tarball because artifact zips drop the executable bits.
+      - name: Package
+        run: tar -czf xclient-linux-x86_64.tar.gz -C xclient-install .
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xclient-linux-x86_64
+          path: xclient-linux-x86_64.tar.gz
+          if-no-files-found: error
