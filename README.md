@@ -391,7 +391,7 @@ The following OpenStarbound mods require xSBCompat to bypass unnecessary OpenSta
 - [Beta Hotbar!](https://steamcommunity.com/sharedfiles/filedetails/?id=3472065640).
 - [Cheap as Dirt](https://steamcommunity.com/sharedfiles/filedetails/?id=3302756487).
 - [Hunger Fighting Chairs](https://steamcommunity.com/sharedfiles/filedetails/?id=3546473893).
-- [Is this Printable?](https://steamcommunity.com/sharedfiles/filedetails/?id=3507216031)
+- [Is this Printable (Or Craftable)?](https://steamcommunity.com/sharedfiles/filedetails/?id=3507216031).
 - [Limited Lives](https://steamcommunity.com/sharedfiles/filedetails/?id=3222951645).
 - [Ship Pet Swapper](https://steamcommunity.com/sharedfiles/filedetails/?id=3474107812).
 - [Show Item Names!](https://steamcommunity.com/sharedfiles/filedetails/?id=2283501469).
@@ -441,7 +441,7 @@ The following OpenStarbound mods are _NOT_ fully compatible with xStarbound due 
 - [Light Limiter](https://steamcommunity.com/sharedfiles/filedetails/?id=3470727854) — neither compatible with nor necessary on xStarbound for obvious reasons.
 - [NEONPUNK Title Screen [oSB]](https://steamcommunity.com/sharedfiles/filedetails/?id=3359876550) — partially incompatible with xStarbound due to this mod's dependence on OpenStarbound's title screen changes.
 - [OpenStarbound Revert](https://steamcommunity.com/sharedfiles/filedetails/?id=3509533339) — ditto.
-- [OpenUI](https://steamcommunity.com/workshop/filedetails/?id=3546647977), its [Race Extender](https://steamcommunity.com/sharedfiles/filedetails/?id=3546654953) and other OpenUI extensions — these have glaring visual issues (namely, the main settings dialogue, server connection dialogue and escape/pause menu) that warrant placing these mods under _Mod incompatibilities_.
+- [OpenUI](https://steamcommunity.com/workshop/filedetails/?id=3546647977), its [Race Extender](https://steamcommunity.com/sharedfiles/filedetails/?id=3546654953), its [third-party Chinese localisation](https://steamcommunity.com/sharedfiles/filedetails/?id=3863162784), and other OpenUI extensions — these have glaring visual issues (namely, the main settings dialogue, server connection dialogue and escape/pause menu) that warrant placing these mods under _Mod incompatibilities_.
 - [oSB Proper AI Dialogue](https://www.nexusmods.com/starbound/mods/1144) — incompatible with xStarbound for the same reason that AI Crew is incompatible. The same xSBCompat policy applies. Consider using Asterbound instead of OpenStarbound for this mod.
 - [Phantasy Starbound Title](https://steamcommunity.com/sharedfiles/filedetails/?id=3475986947) — likely not fully compatible with xStarbound due to dependence on OpenStarbound's title screen changes.
 - [Slow Movement](https://steamcommunity.com/sharedfiles/filedetails/?id=3847884010) — depends on a patch to OpenStarbound's Mod Binds dialogue. Several settings are not visible or changeable with xStarbound's equivalent. Roleplayers should consider using FezzedTech on xStarbound instead for similar functionality.
