@@ -250,6 +250,8 @@ void TitleScreen::update(float dt) {
     }
   }
 
+// @FezzedOne: Disabled mod file polling on Windows because Windows's filesystem handling is fucking garbage.
+#ifndef STAR_SYSTEM_WINDOWS
   if (!finishedState()) {
     m_modWatchPollAccum += dt;
     if (m_modWatchPollAccum >= 0.5f) {
@@ -267,6 +269,7 @@ void TitleScreen::update(float dt) {
       }
     }
   }
+#endif
 
   m_cursor.update(dt);
 
@@ -332,6 +335,22 @@ void TitleScreen::goToMultiPlayerPrepare(bool skipConnection) {
   switchState(TitleState::MultiPlayerPrepare);
 }
 
+void TitleScreen::setMultiPlayerPrepareStatus(Maybe<String> const& status) {
+  if (status == m_multiPlayerPrepareStatus || !m_multiPlayerMenu)
+    return;
+
+  // Interface mods are free to replace the connection menu, so the button may not be there.
+  auto button = as<ButtonWidget>(m_multiPlayerMenu->findChild("connect"));
+  if (!button)
+    return;
+
+  if (!m_multiPlayerPrepareStatus)
+    m_connectButtonCaption = button->text();
+  button->setText(status.value(m_connectButtonCaption));
+  button->setEnabled(!status);
+  m_multiPlayerPrepareStatus = status;
+}
+
 void TitleScreen::refreshCharacterSelection() {
   m_mainAppPlayer.reset();
   if (auto pane = m_paneManager.registeredPane<CharSelectionPane>("charSelectionMenu"))
@@ -348,7 +367,7 @@ void TitleScreen::displayServerModWarning(String const& message, std::function<v
             {"title", Localization::getString(assets, "serverModWarning.title", "Unknown Server Mods")},
             {"subtitle", Localization::getString(assets, "serverModWarning.subtitle", "Security Warning")},
             {"message", message},
-            {"okCaption", Localization::getString(assets, "serverModWarning.okCaption", "Trust & Sync")},
+            {"okCaption", Localization::getString(assets, "serverModWarning.okCaption", "Trust")},
             {"cancelCaption", Localization::getString(assets, "serverModWarning.cancelCaption", "Cancel")},
         },
         [onAccept](Widget*) {
