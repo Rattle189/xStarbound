@@ -1,0 +1,147 @@
+name: Fork Test Builds
+
+# Fork-only workflow. Builds the client, server and tools for cross-platform testing, and runs the unit tests that
+# don't need the game's own assets on every platform. It lives on `inventory-layout-builds`, which is
+# `inventory-layout-matching` plus this file, so that the feature branch carries no fork-only CI files.
+
+on:
+  push:
+    branches:
+      - "inventory-layout-builds"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-test-builds-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-cache,readwrite"
+
+jobs:
+  linux:
+    name: Linux x86_64 (${{ matrix.linkage }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Everything except glibc, the graphics driver and Steam's library is linked into the executables.
+          - linkage: static
+            triplet: x64-linux
+            static_runtime: "ON"
+          # Third-party libraries are shared objects shipped next to the executables; libstdc++ comes from the system.
+          - linkage: dynamic
+            triplet: x64-linux-dynamic
+            static_runtime: "OFF"
+
+    steps:
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build build-essential patchelf autoconf automake libtool '^libxcb.*-dev' libx11-xcb-dev libglu1-mesa-dev libxrender-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libegl1-mesa-dev libxext-dev libltdl-dev
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: "recursive"
+
+      - uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}-${{ github.run_id }}
+          restore-keys: vcpkg-${{ matrix.triplet }}-
+
+      - name: Configure CMake
+        run: |
+          mkdir -p vcpkg-cache
+          cmake --preset "linux-vcpkg-x86_64" \
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} \
+            -DVCPKG_HOST_TRIPLET=${{ matrix.triplet }} \
+            -DSTAR_ENABLE_STATIC_LIBGCC_LIBSTDCXX=${{ matrix.static_runtime }} \
+            -DSTAR_ENABLE_LTO=OFF \
+            -DSTAR_BUILD_QT_TOOLS=OFF \
+            -DBUILD_TESTING=ON \
+            -DPACKAGE_XSB_ASSETS=ON \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install"
+
+      - name: Build Release
+        run: cmake --build --preset "linux-vcpkg-x86_64-release"
+
+      - name: Run Tests
+        run: |
+          for t in inventory_network_tests mod_manager_tests; do
+            "$(find cmake-build-linux-x86_64 -type f -name $t -perm -u+x | head -n 1)"
+          done
+
+      - name: Install
+        run: |
+          cmake --install cmake-build-linux-x86_64 --config Release
+          cp scripts/linux/xclient.sh scripts/linux/xserver.sh install/linux/
+          # xclient needs the Steam library from the SDK it was built against.
+          cp source/extern/steam/lib/linux/x86_64/libsteam_api.so install/linux/
+          if [ "${{ matrix.linkage }}" = dynamic ]; then
+            cp -a cmake-build-linux-x86_64/vcpkg_installed/${{ matrix.triplet }}/lib/*.so* install/linux/
+          fi
+          find install -maxdepth 2 | sort
+          for b in xclient xserver; do
+            echo "== $b needs:"
+            env -u LD_LIBRARY_PATH ldd install/linux/$b | tee ldd.txt
+            if grep "not found" ldd.txt; then exit 1; fi
+          done
+
+      # Packed as a tarball because artifact zips drop the executable bits.
+      - name: Package
+        run: tar -czf xstarbound-linux-x86_64-${{ matrix.linkage }}.tar.gz -C install .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xstarbound-linux-x86_64-${{ matrix.linkage }}
+          path: xstarbound-linux-x86_64-${{ matrix.linkage }}.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  windows-msvc:
+    name: Windows x64 (MSVC)
+    runs-on: windows-2022
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: "recursive"
+
+      - uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-x64-windows-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}-${{ github.run_id }}
+          restore-keys: vcpkg-x64-windows-
+
+      - name: Configure CMake
+        run: |
+          New-Item -ItemType Directory -Force vcpkg-cache
+          cmake --preset "windows-x64" -DCMAKE_INSTALL_PREFIX="$PWD/install" -DPACKAGE_XSB_ASSETS=ON -DBUILD_INNOSETUP=OFF
+
+      - name: Build Release
+        run: cmake --build --preset "windows-x64-release" --target INSTALL
+
+      - name: Copy DLLs
+        run: |
+          foreach ($t in "client", "server", "utility") {
+            Copy-Item "cmake-build-windows-x64\source\$t\RelWithDebInfo\*.dll" install\xsb-win64\ -Force
+          }
+          Get-ChildItem install\xsb-win64
+
+      - name: Run Tests
+        run: |
+          foreach ($t in "inventory_network_tests", "mod_manager_tests") {
+            $exe = Get-ChildItem cmake-build-windows-x64 -Recurse -Filter "$t.exe" | Select-Object -First 1
+            & $exe.FullName
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xstarbound-windows-x64-msvc
+          path: install/*
+          if-no-files-found: error
