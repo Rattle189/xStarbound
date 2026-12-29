@@ -17,6 +17,7 @@
 #include "StarObjectDatabase.hpp"
 #include "StarPhysicsEntity.hpp"
 #include "StarPlayer.hpp"
+#include "StarPlayerInventory.hpp"
 #include "StarProjectile.hpp"
 #include "StarText.hpp"
 #include "StarUniverseServer.hpp"
@@ -321,7 +322,12 @@ bool WorldServer::addClient(ConnectionId clientId, SpawnTarget const& spawnTarge
   worldStartPacket->playerStart = playerStart;
   worldStartPacket->playerRespawn = m_playerStart;
   worldStartPacket->respawnInWorld = m_respawnInWorld;
-  worldStartPacket->worldProperties = m_worldProperties;
+  // Announce the server's networked inventory layout so that xClients with `"inventorySpoofing"` enabled can match it.
+  // Sent as an extra world property because it needs to arrive before the client's player entity is created, and
+  // other clients simply ignore world properties they don't know about.
+  JsonObject startProperties = m_worldProperties;
+  startProperties[InventoryLayoutWorldProperty] = PlayerInventory::configuredNetworkLayout().toJson();
+  worldStartPacket->worldProperties = std::move(startProperties);
   worldStartPacket->dungeonIdGravity = m_dungeonIdGravity;
   worldStartPacket->dungeonIdBreathable = m_dungeonIdBreathable;
   worldStartPacket->protectedDungeonIds = m_protectedDungeonIds;

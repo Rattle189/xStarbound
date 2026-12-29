@@ -408,6 +408,9 @@ void Player::init(World* world, EntityId entityId, EntityMode mode) {
   m_techController->init(this, m_movementController.get(), m_statusController.get());
 
   if (mode == EntityMode::Master) {
+    // Must be done before the player entity is first sent to the server.
+    m_inventory->updateNetworkLayout();
+
     auto speciesDefinition = Root::singleton().speciesDatabase()->species(m_identity.species);
     m_techController->setPlayerToolUsageSuppressed(false);
     m_movementController->setRotation(0);

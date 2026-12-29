@@ -42,20 +42,95 @@ bool PlayerInventory::itemAllowedAsEquipment(ItemPtr const& item, EquipmentSlot 
     return is<ArmorItem>(item);
 }
 
+namespace {
+  // Limits on layouts announced by servers. Far beyond any sane inventory mod, but small enough to be harmless.
+  size_t const MaxNetworkedBags = 64;
+  size_t const MaxNetworkedBagSize = 4096;
+
+  Mutex g_serverNetworkLayoutMutex;
+  Maybe<InventoryNetworkLayout> g_serverNetworkLayout;
+}
+
+InventoryNetworkLayout InventoryNetworkLayout::fromJson(Json const& json) {
+  auto toBarSize = [](Json const& size) -> uint8_t {
+    uint64_t value = size.toUInt();
+    if (value < 1 || value > highest<uint8_t>())
+      throw InventoryException::format("Invalid networked action bar size {}", value);
+    return (uint8_t)value;
+  };
+
+  InventoryNetworkLayout layout;
+  auto bags = json.getObject("itemBags");
+  if (bags.size() > MaxNetworkedBags)
+    throw InventoryException::format("Too many networked inventory bags ({})", bags.size());
+  for (auto const& p : bags) {
+    uint64_t size = p.second.toUInt();
+    if (size > MaxNetworkedBagSize)
+      throw InventoryException::format("Networked inventory bag '{}' is too large ({} slots)", p.first, size);
+    layout.itemBags[p.first] = size;
+  }
+  layout.customBarGroups = toBarSize(json.get("customBarGroups"));
+  layout.customBarIndexes = toBarSize(json.get("customBarIndexes"));
+  return layout;
+}
+
+Json InventoryNetworkLayout::toJson() const {
+  JsonObject bags;
+  for (auto const& p : itemBags)
+    bags[p.first] = p.second;
+  return JsonObject{
+      {"itemBags", std::move(bags)},
+      {"customBarGroups", customBarGroups},
+      {"customBarIndexes", customBarIndexes}};
+}
+
+bool InventoryNetworkLayout::operator==(InventoryNetworkLayout const& rhs) const {
+  return itemBags == rhs.itemBags && customBarGroups == rhs.customBarGroups && customBarIndexes == rhs.customBarIndexes;
+}
+
+bool InventoryNetworkLayout::operator!=(InventoryNetworkLayout const& rhs) const {
+  return !operator==(rhs);
+}
+
+bool PlayerInventory::inventorySpoofingEnabled() {
+  // FezzedOne: Only do inventory spoofing if `"inventorySpoofing"` is enabled; assume it's disabled as a default.
+  auto jInventorySpoofing = Root::singleton().configuration()->get("inventorySpoofing");
+  return jInventorySpoofing.isType(Json::Type::Bool) && jInventorySpoofing.toBool();
+}
+
+InventoryNetworkLayout PlayerInventory::configuredNetworkLayout() {
+  // FezzedOne: If not spoofing, use the non-networked settings as the networked settings.
+  bool inventorySpoofing = inventorySpoofingEnabled();
+  auto config = Root::singleton().assets()->json("/player.config:inventory");
+
+  InventoryNetworkLayout layout;
+  for (auto const& p : config.getObject(!inventorySpoofing ? "itemBags" : "networkedItemBags"))
+    layout.itemBags[p.first] = p.second.getUInt("size");
+  layout.customBarGroups = config.getUInt(!inventorySpoofing ? "customBarGroups" : "networkedCustomBarGroups");
+  layout.customBarIndexes = config.getUInt(!inventorySpoofing ? "customBarIndexes" : "networkedCustomBarIndexes");
+  return layout;
+}
+
+InventoryNetworkLayout PlayerInventory::activeNetworkLayout() {
+  {
+    MutexLocker locker(g_serverNetworkLayoutMutex);
+    if (g_serverNetworkLayout)
+      return *g_serverNetworkLayout;
+  }
+  return configuredNetworkLayout();
+}
+
+void PlayerInventory::setServerNetworkLayout(Maybe<InventoryNetworkLayout> layout) {
+  MutexLocker locker(g_serverNetworkLayoutMutex);
+  g_serverNetworkLayout = std::move(layout);
+}
+
 PlayerInventory::PlayerInventory(Player* player) : m_player(player) {
   // To avoid client-side lag spikes on very large modpacks, persistently preload these infrequently accessed configs.
-  auto gameConfig = Root::singleton().configuration();
   auto config = Root::singleton().assets()->json("/player.config:inventory", true);
   auto currenciesConfig = Root::singleton().assets()->json("/currencies.config", true);
   volatile Json _ = Root::singleton().assets()->json("/player.config:inventoryFilters", true);
   (void)_;
-
-  // FezzedOne: Only do inventory spoofing if `"inventorySpoofing"` is enabled; assume it's disabled as a default.
-  // Otherwise use the non-networked settings as the networked settings.
-  auto jInventorySpoofing = gameConfig->get("inventorySpoofing");
-  bool inventorySpoofing = false;
-  if (jInventorySpoofing.isType(Json::Type::Bool))
-    inventorySpoofing = jInventorySpoofing.toBool();
 
   m_inventorySettings = InventorySettings::Default;
   if (config.optBool("allowAnyBagItem").value(false))
@@ -73,14 +148,6 @@ PlayerInventory::PlayerInventory(Player* player) : m_player(player) {
     size_t size = bags.get(name).getUInt("size");
     m_bags[name] = makeObject<ItemBag>(size);
   }
-  auto networkedBags = config.get(!inventorySpoofing ? "itemBags" : "networkedItemBags");
-  auto networkedBagOrder = networkedBags.toObject().keys().sorted([&networkedBags](String const& a, String const& b) {
-    return networkedBags.get(a).getInt("priority", 0) < networkedBags.get(b).getInt("priority", 0);
-  });
-  for (auto name : networkedBagOrder) {
-    size_t size = networkedBags.get(name).getUInt("size");
-    m_bagsNetState[name].resize(size);
-  }
 
   for (auto p : currenciesConfig.iterateObject())
     m_currencies[p.first] = 0;
@@ -89,6 +156,33 @@ PlayerInventory::PlayerInventory(Player* player) : m_player(player) {
   size_t customBarIndexes = config.getUInt("customBarIndexes");
   m_customBarGroup = 0;
   m_customBar.resize(customBarGroups, customBarIndexes);
+
+  m_networkLayout = activeNetworkLayout();
+  setupNetElements();
+}
+
+void PlayerInventory::updateNetworkLayout() {
+  auto layout = activeNetworkLayout();
+  if (layout == m_networkLayout)
+    return;
+
+  m_networkLayout = std::move(layout);
+  setupNetElements();
+}
+
+InventoryNetworkLayout const& PlayerInventory::networkLayout() const {
+  return m_networkLayout;
+}
+
+void PlayerInventory::setupNetElements() {
+  clearNetElements();
+
+  // The networked bags and action bar must be recreated from scratch, since the net element group points into them.
+  m_bagsNetState.clear();
+  for (auto const& p : m_networkLayout.itemBags)
+    m_bagsNetState[p.first].resize(p.second);
+  m_customBarNetState = MultiArray<NetElementData<CustomBarLinkCompat>, 2>();
+  m_customBarNetState.resize(m_networkLayout.customBarGroups, m_networkLayout.customBarIndexes);
 
   addNetElement(&m_equipmentNetState[EquipmentSlot::Head]);
   addNetElement(&m_equipmentNetState[EquipmentSlot::Chest]);
@@ -109,10 +203,7 @@ PlayerInventory::PlayerInventory(Player* player) : m_player(player) {
 
   addNetElement(&m_currenciesNetState);
 
-  m_networkedCustomBarGroups = config.getUInt(!inventorySpoofing ? "customBarGroups" : "networkedCustomBarGroups");
-  m_networkedCustomBarIndexes = config.getUInt(!inventorySpoofing ? "customBarIndexes" : "networkedCustomBarIndexes");
   addNetElement(&m_customBarGroupNetState);
-  m_customBarNetState.resize(m_networkedCustomBarGroups, m_networkedCustomBarIndexes);
   m_customBarNetState.forEach([this](Array2S const&, NetElementData<CustomBarLinkCompat>& e) {
     addNetElement(&e);
   });
@@ -1420,7 +1511,7 @@ void PlayerInventory::netElementsNeedStore() {
   m_currenciesNetState.set(m_currencies);
 
   // FezzedOne: Spoof the selected custom bar group.h
-  m_customBarGroupNetState.set(m_customBarGroup < m_networkedCustomBarGroups ? m_customBarGroup : m_networkedCustomBarGroups - 1);
+  m_customBarGroupNetState.set(m_customBarGroup < m_networkLayout.customBarGroups ? m_customBarGroup : m_networkLayout.customBarGroups - 1);
 
   // FezzedOne: Spoof the networked custom bars.
   m_customBarNetState.forEach([&](auto const& index, auto& cbl) {
@@ -1431,10 +1522,10 @@ void PlayerInventory::netElementsNeedStore() {
 
   // FezzedOne: Spoof the selected custom bar slot.
   if (auto nonEssentialSlot = m_selectedActionBar.maybe<CustomBarIndex>()) {
-    if (*nonEssentialSlot < m_networkedCustomBarIndexes)
+    if (*nonEssentialSlot < m_networkLayout.customBarIndexes)
       m_selectedActionBarNetState.set(m_selectedActionBar);
     else
-      m_selectedActionBarNetState.set((CustomBarIndex)(m_networkedCustomBarIndexes - 1));
+      m_selectedActionBarNetState.set((CustomBarIndex)(m_networkLayout.customBarIndexes - 1));
   } else {
     m_selectedActionBarNetState.set(m_selectedActionBar);
   }

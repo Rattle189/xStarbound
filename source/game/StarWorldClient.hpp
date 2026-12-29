@@ -250,6 +250,7 @@ private:
   void lightingMain();
 
   void initWorld(WorldStartPacket const& packet);
+  void updateServerInventoryLayout(Maybe<Json> const& announcedLayout);
   void tryGiveMainPlayerItem(ItemPtr item);
 
   void notifyEntityCreate(EntityPtr const& entity);

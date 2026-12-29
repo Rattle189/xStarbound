@@ -60,6 +60,17 @@ target_link_libraries(mod_manager_tests
 )
 add_test(NAME mod_manager_tests COMMAND $<TARGET_FILE:mod_manager_tests>)
 
+# Separate from the other tests because only one Root can be constructed per process.
+add_executable(inventory_network_tests
+        inventory_network_layout_test.cpp
+)
+target_link_libraries(inventory_network_tests
+        Star::Game
+        GTest::gtest_main
+        GTest::gtest
+)
+add_test(NAME inventory_network_tests COMMAND $<TARGET_FILE:inventory_network_tests>)
+
 add_executable(game_tests
         game_tests_main.cpp
 

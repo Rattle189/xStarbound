@@ -10,6 +10,7 @@
 #include "StarLogging.hpp"
 #include "StarNetPackets.hpp"
 #include "StarPlayer.hpp"
+#include "StarPlayerInventory.hpp"
 #include "StarPlayerCodexes.hpp"
 #include "StarPlayerLog.hpp"
 #include "StarPlayerStorage.hpp"
@@ -1397,6 +1398,7 @@ void UniverseClient::reset(bool skipLuaUninit) {
   if (m_worldClient)
     m_worldClient->clearWorld();
   m_worldClient.reset();
+  PlayerInventory::setServerNetworkLayout({});
   m_celestialDatabase.reset();
   m_clientContext.reset();
   m_teamClient.reset();

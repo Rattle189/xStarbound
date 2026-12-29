@@ -19,6 +19,7 @@
 #include "StarParticleManager.hpp"
 #include "StarPhysicsEntity.hpp"
 #include "StarPlayer.hpp"
+#include "StarPlayerInventory.hpp"
 #include "StarPlayerLog.hpp"
 #include "StarStoredFunctions.hpp"
 #include "StarWorldImpl.hpp"
@@ -3032,6 +3033,7 @@ void WorldClient::initWorld(WorldStartPacket const& startPacket) {
   m_playerStart = startPacket.playerRespawn;
   m_respawnInWorld = startPacket.respawnInWorld;
   m_worldProperties = startPacket.worldProperties.optObject().value();
+  updateServerInventoryLayout(m_worldProperties.maybeTake(InventoryLayoutWorldProperty));
   m_dungeonIdGravity = startPacket.dungeonIdGravity;
   m_dungeonIdBreathable = startPacket.dungeonIdBreathable;
   m_protectedDungeonIds = startPacket.protectedDungeonIds;
@@ -3090,6 +3092,27 @@ void WorldClient::initWorld(WorldStartPacket const& startPacket) {
   m_lightIntensityCalculator.setParameters(assets->json("/lighting.config:intensity"));
 
   m_inWorld = true;
+}
+
+void WorldClient::updateServerInventoryLayout(Maybe<Json> const& announcedLayout) {
+  Maybe<InventoryNetworkLayout> serverLayout;
+  if (announcedLayout) {
+    try {
+      serverLayout = InventoryNetworkLayout::fromJson(*announcedLayout);
+    } catch (std::exception const& e) {
+      Logger::warn("WorldClient: Ignoring invalid inventory layout announced by server: {}", outputException(e, false));
+    }
+  }
+
+  // Without `"inventorySpoofing"`, the client's inventory mods must match the server's.
+  if (serverLayout && !PlayerInventory::inventorySpoofingEnabled()) {
+    if (*serverLayout != PlayerInventory::configuredNetworkLayout())
+      Logger::warn("WorldClient: This client's inventory or action bar size doesn't match the server's, so players may not see each other."
+                   " Enable \"inventorySpoofing\" or use the same inventory mods as the server. Server layout: {}", serverLayout->toJson());
+    serverLayout.reset();
+  }
+
+  PlayerInventory::setServerNetworkLayout(std::move(serverLayout));
 }
 
 void WorldClient::clearWorld() {

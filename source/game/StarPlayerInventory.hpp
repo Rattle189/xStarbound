@@ -56,6 +56,25 @@ inline InventorySettings& operator&=(InventorySettings& a, InventorySettings b) 
   return a;
 }
 
+// World property used by xServer to announce its networked inventory layout when a client enters a world.
+constexpr char const* InventoryLayoutWorldProperty = "xSB::inventoryNetworkLayout";
+
+// The shape of the inventory and action bar as seen on the network. Everyone who sends or receives a given player
+// entity must agree on this, even if the player's real inventory has a different shape.
+struct InventoryNetworkLayout {
+  // Throws a `StarException` if the layout is malformed or unreasonably large, since it may come from a remote server.
+  static InventoryNetworkLayout fromJson(Json const& json);
+  Json toJson() const;
+
+  bool operator==(InventoryNetworkLayout const& rhs) const;
+  bool operator!=(InventoryNetworkLayout const& rhs) const;
+
+  // Sizes of each bag, keyed (and networked in order of) bag name.
+  Map<String, size_t> itemBags;
+  uint8_t customBarGroups = 0;
+  uint8_t customBarIndexes = 0;
+};
+
 // Describes a player's entire inventory, including the main bag, material bag,
 // object bag, reagent bag, food bag, weapon and armor slots, swap slot, trash
 // slot, essential items, and currencies.
@@ -80,7 +99,21 @@ public:
   static bool itemAllowedInBag(ItemPtr const& item, String const& bagType);
   static bool itemAllowedAsEquipment(ItemPtr const& item, EquipmentSlot equipmentSlot);
 
+  // Whether `"inventorySpoofing"` is enabled in this client's or server's configuration.
+  static bool inventorySpoofingEnabled();
+  // The layout specified by this client's or server's own configuration and assets.
+  static InventoryNetworkLayout configuredNetworkLayout();
+  // The layout in use on the current server, or the configured one if the server hasn't announced any.
+  static InventoryNetworkLayout activeNetworkLayout();
+  // Set by the client whenever it enters a world, and reset once it leaves the server.
+  static void setServerNetworkLayout(Maybe<InventoryNetworkLayout> layout);
+
   PlayerInventory(Player* player);
+
+  // Switches to the active network layout, if not already using it. The real inventory is left alone. Must only be
+  // called while the player isn't in a world.
+  void updateNetworkLayout();
+  InventoryNetworkLayout const& networkLayout() const;
 
   ItemPtr itemsAt(InventorySlot const& slot) const;
 
@@ -242,6 +275,8 @@ private:
   void swapCustomBarLinks(InventorySlot a, InventorySlot b);
   void autoAddToCustomBar(InventorySlot slot);
 
+  void setupNetElements();
+
   void netElementsNeedLoad(bool full) override;
   void netElementsNeedStore() override;
 
@@ -264,8 +299,7 @@ private:
   NetElementData<ItemDescriptor> m_trashSlotNetState;
   Map<EssentialItem, NetElementData<ItemDescriptor>> m_essentialNetState;
   NetElementData<StringMap<uint64_t>> m_currenciesNetState;
-  uint8_t m_networkedCustomBarGroups;
-  uint8_t m_networkedCustomBarIndexes;
+  InventoryNetworkLayout m_networkLayout;
   NetElementUInt m_customBarGroupNetState;
   // FezzedOne: Needs a shim for network compatibility now.
   MultiArray<NetElementData<CustomBarLinkCompat>, 2> m_customBarNetState;
