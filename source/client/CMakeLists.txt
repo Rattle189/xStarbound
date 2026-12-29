@@ -64,7 +64,8 @@ install(TARGETS xclient
 )
 
 # All libraries come from the system package manager on FreeBSD, so there is nothing to bundle.
-if(NOT STAR_SYSTEM_FREEBSD)
+# The same goes for MinGW cross builds, which are statically linked; CMake also can't resolve Windows system DLLs on Linux.
+if(NOT STAR_SYSTEM_FREEBSD AND NOT (STAR_SYSTEM_WINDOWS AND STAR_CROSS_COMPILE))
     # Install any linked, non-system libraries alongside the game executable.
     # This will include vcpkg-provided libraries, as they're residing in the binary dir.
     string(REGEX REPLACE "([][+.*()^])" "\\\\\\1" _regex_source_dir "${PROJECT_SOURCE_DIR}")
