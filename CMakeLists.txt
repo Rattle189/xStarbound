@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-set(XSB_VERSION 5.1.0.2)
+set(XSB_VERSION 5.1.0.3)
 set(XSB_ASSET_VERSION 5.1.0.2)
 set(XSB_NETWORK_VERSION 5.1)
 
@@ -650,7 +650,11 @@ endif()
 
 if(STAR_USE_MIMALLOC)
     # Assumes mimalloc was configured with an "mi_" function prefix
-    find_package(mimalloc REQUIRED)
+  if(STAR_SYSTEM_WINDOWS AND NOT STAR_CROSS_COMPILE)
+        find_package(mimalloc CONFIG REQUIRED)
+    else()  
+        find_package(mimalloc REQUIRED)
+    endif()
 
     include_directories(SYSTEM ${MIMALLOC_INCLUDE_DIR})
     set(STAR_EXT_LIBS ${MIMALLOC_LIBRARY})
