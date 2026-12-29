@@ -1,4 +1,6 @@
 #include <QApplication>
+#include <QBuffer>
+#include <QFile>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
@@ -36,6 +38,42 @@ Examples:
     Displays this help message.
 )HELP";
 
+// Steam requires preview images to be under 1 MB; see `ISteamUGC::SetItemPreview`.
+constexpr qint64 MaxPreviewSize = 1024 * 1024;
+constexpr int MaxShownPreviewSize = 160;
+
+const char* const PreviewTooLargeMessage = "The preview image must be smaller than 1 MB, or Steam will reject it";
+
+const char* const DefaultPakName = "contents.pak";
+
+// Returns the name to give the uploaded `.pak` file, or nothing if the entered name can't be used.
+static Maybe<String> pakFileName(QString name) {
+  name = name.trimmed();
+  if (name.endsWith(".pak", Qt::CaseInsensitive))
+    name.chop(4);
+  else if (name.isEmpty())
+    return String(DefaultPakName);
+
+  // The game skips any files starting with `.` or `_`.
+  if (name.isEmpty() || name.startsWith('.') || name.startsWith('_') || name.toUtf8().size() > 200)
+    return {};
+
+  // The file must also be valid on every OS that subscribers may be using.
+  for (QChar c : name) {
+    if (c.unicode() < 0x20 || QString("<>:\"/\\|?*").contains(c))
+      return {};
+  }
+
+  // The game only recognises a lowercase `.pak` extension.
+  return toSString(name + ".pak");
+}
+
+// Checks the file signature instead of asking Qt, because the image formats supported by Qt depend on how it was built.
+static bool isSteamPreviewFormat(QByteArray const& data) {
+  return data.startsWith("\x89PNG\r\n\x1a\n") || data.startsWith("\xff\xd8\xff") || data.startsWith("GIF87a")
+      || data.startsWith("GIF89a");
+}
+
 Maybe<ModUploader::ParsedArgs> ModUploader::parseArguments(int argc, char* argv[]) {
   Deque<String> args = Deque<String>(argv + 1, argv + argc);
   ParsedArgs parsedArguments;
@@ -63,6 +101,8 @@ ModUploader::ModUploader(ParsedArgs parsedArguments)
   m_titleEditor = new QLineEdit();
   m_authorEditor = new QLineEdit();
   m_versionEditor = new QLineEdit();
+  m_fileNameEditor = new QLineEdit();
+  m_fileNameEditor->setPlaceholderText(DefaultPakName);
   m_descriptionEditor = new SPlainTextEdit();
   m_previewImageLabel = new QLabel();
   auto selectPreviewImageButton = new QPushButton("Select");
@@ -101,6 +141,7 @@ ModUploader::ModUploader(ParsedArgs parsedArguments)
   connect(m_titleEditor, SIGNAL(editingFinished()), this, SLOT(writeMetadata()));
   connect(m_authorEditor, SIGNAL(editingFinished()), this, SLOT(writeMetadata()));
   connect(m_versionEditor, SIGNAL(editingFinished()), this, SLOT(writeMetadata()));
+  connect(m_fileNameEditor, SIGNAL(editingFinished()), this, SLOT(writeMetadata()));
   connect(m_descriptionEditor, SIGNAL(editingFinished()), this, SLOT(writeMetadata()));
   connect(resetModIdButton, SIGNAL(clicked()), this, SLOT(resetModId()));
   connect(uploadButton, SIGNAL(clicked()), this, SLOT(uploadToSteam()));
@@ -127,19 +168,22 @@ ModUploader::ModUploader(ParsedArgs parsedArguments)
   editorLeftLayout->addWidget(new QLabel("Version"), 3, 0);
   editorLeftLayout->addWidget(m_versionEditor, 3, 1, 1, 2);
 
-  editorLeftLayout->addWidget(new QLabel("Description"), 4, 0);
-  editorLeftLayout->addWidget(m_descriptionEditor, 4, 1, 1, 2);
+  editorLeftLayout->addWidget(new QLabel("File Name"), 4, 0);
+  editorLeftLayout->addWidget(m_fileNameEditor, 4, 1, 1, 2);
 
-  editorLeftLayout->addWidget(new QLabel("Preview Image"), 5, 0);
-  editorLeftLayout->addWidget(m_previewImageLabel, 5, 1);
-  editorLeftLayout->addWidget(selectPreviewImageButton, 5, 2);
+  editorLeftLayout->addWidget(new QLabel("Description"), 5, 0);
+  editorLeftLayout->addWidget(m_descriptionEditor, 5, 1, 1, 2);
 
-  editorLeftLayout->addWidget(new QLabel("Mod ID"), 6, 0);
-  editorLeftLayout->addWidget(m_modIdLabel, 6, 1);
-  editorLeftLayout->addWidget(resetModIdButton, 6, 2);
+  editorLeftLayout->addWidget(new QLabel("Preview Image"), 6, 0);
+  editorLeftLayout->addWidget(m_previewImageLabel, 6, 1);
+  editorLeftLayout->addWidget(selectPreviewImageButton, 6, 2);
 
-  editorLeftLayout->addWidget(userAgreementLabel, 7, 0, 1, 3, Qt::AlignCenter);
-  editorLeftLayout->addWidget(uploadButton, 8, 0, 1, 3);
+  editorLeftLayout->addWidget(new QLabel("Mod ID"), 7, 0);
+  editorLeftLayout->addWidget(m_modIdLabel, 7, 1);
+  editorLeftLayout->addWidget(resetModIdButton, 7, 2);
+
+  editorLeftLayout->addWidget(userAgreementLabel, 8, 0, 1, 3, Qt::AlignCenter);
+  editorLeftLayout->addWidget(uploadButton, 9, 0, 1, 3);
 
   editorLeftLayout->setColumnStretch(1, 1);
 
@@ -221,6 +265,7 @@ void ModUploader::loadDirectory() {
   m_titleEditor->setText(toQString(metadata.value("friendlyName", "").toString()));
   m_authorEditor->setText(toQString(metadata.value("author", "").toString()));
   m_versionEditor->setText(toQString(metadata.value("version", "").toString()));
+  m_fileNameEditor->setText(toQString(metadata.value("pakName", "").toString()));
   m_descriptionEditor->setPlainText(toQString(metadata.value("description", "").toString()));
 
   for (auto pair : m_categorySelectors)
@@ -236,30 +281,86 @@ void ModUploader::loadDirectory() {
   String modId = metadata.value("steamContentId", "").toString();
   m_modIdLabel->setText(toQString(strf("<a href=\"steam://url/CommunityFilePage/{}\">{}</a>", modId, modId)));
 
-  String previewFile = File::relativeTo(*m_modDirectory, "_previewimage");
-  if (File::isFile(previewFile)) {
-    m_modPreview = QImage(toQString(previewFile), "PNG");
-    m_previewImageLabel->setPixmap(QPixmap::fromImage(m_modPreview));
-  } else {
-    m_modPreview = {};
-    m_previewImageLabel->setPixmap({});
-  }
+  QFile previewFile(toQString(previewPath()));
+  if (previewFile.open(QIODevice::ReadOnly))
+    showPreview(previewFile.readAll());
+  else
+    showPreview({});
 }
 
 void ModUploader::selectPreview() {
-  QString image = QFileDialog::getOpenFileName(this, "Select a mod preview image", "", "Images (*.png *.jpg)");
+  if (!m_modDirectory)
+    return;
 
-  m_modPreview = {};
-  m_previewImageLabel->setPixmap({});
+  QString image = QFileDialog::getOpenFileName(
+      this, "Select a mod preview image", "", "Images (*.png *.jpg *.jpeg *.gif *.PNG *.JPG *.JPEG *.GIF)");
+  if (image.isEmpty())
+    return;
 
-  if (!image.isEmpty()) {
-    if (m_modPreview.load(image))
-      m_previewImageLabel->setPixmap(QPixmap::fromImage(m_modPreview));
-    else
-      QMessageBox::critical(this, "Error", "Could not load preview image");
+  QFile imageFile(image);
+  if (!imageFile.open(QIODevice::ReadOnly)) {
+    QMessageBox::critical(this, "Error", "Could not open preview image: " + imageFile.errorString());
+    return;
   }
 
-  writePreview();
+  if (imageFile.size() >= MaxPreviewSize) {
+    QMessageBox::critical(this, "Error", PreviewTooLargeMessage);
+    return;
+  }
+
+  QByteArray imageData = imageFile.readAll();
+  imageFile.close();
+
+  if (!isSteamPreviewFormat(imageData)) {
+    QMessageBox::critical(this, "Error", "The preview image must be a PNG, JPEG or GIF file");
+    return;
+  }
+
+  // Copy the file as is, so that GIFs stay animated and JPEGs don't grow.
+  QFile previewFile(toQString(previewPath()));
+  if (!previewFile.open(QIODevice::WriteOnly) || previewFile.write(imageData) != imageData.size() || !previewFile.flush()) {
+    QMessageBox::critical(this, "Error", "Could not save preview image: " + previewFile.errorString());
+    return;
+  }
+
+  showPreview(imageData);
+}
+
+String ModUploader::previewPath() const {
+  return File::relativeTo(*m_modDirectory, "_previewimage");
+}
+
+void ModUploader::showPreview(QByteArray const& imageData) {
+  m_previewImageLabel->clear();
+  delete m_previewMovie;
+  m_previewMovie = nullptr;
+
+  if (imageData.isEmpty())
+    return;
+
+  QImage image = QImage::fromData(imageData);
+  if (image.isNull()) {
+    m_previewImageLabel->setText("(can't be shown here, but will be uploaded)");
+    return;
+  }
+
+  QSize shownSize = image.size();
+  if (shownSize.width() > MaxShownPreviewSize || shownSize.height() > MaxShownPreviewSize)
+    shownSize.scale(MaxShownPreviewSize, MaxShownPreviewSize, Qt::KeepAspectRatio);
+
+  if (imageData.startsWith("GIF8")) {
+    m_previewMovie = new QMovie(this);
+    auto buffer = new QBuffer(m_previewMovie);
+    buffer->setData(imageData);
+    buffer->open(QIODevice::ReadOnly);
+    m_previewMovie->setDevice(buffer);
+    m_previewMovie->setScaledSize(shownSize);
+    m_previewImageLabel->setMovie(m_previewMovie);
+    m_previewMovie->start();
+  } else {
+    m_previewImageLabel->setPixmap(
+        QPixmap::fromImage(image.scaled(shownSize, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+  }
 }
 
 void ModUploader::writeMetadata() {
@@ -278,6 +379,7 @@ void ModUploader::writeMetadata() {
   setMetadata("friendlyName", toSString(m_titleEditor->text()));
   setMetadata("author", toSString(m_authorEditor->text()));
   setMetadata("version", toSString(m_versionEditor->text()));
+  setMetadata("pakName", toSString(m_fileNameEditor->text().trimmed()));
   setMetadata("description", toSString(m_descriptionEditor->toPlainText()));
 
   auto tagList = StringList();
@@ -289,14 +391,6 @@ void ModUploader::writeMetadata() {
   setMetadata("tags", tagString);
 
   m_assetSource->setMetadata(metadata);
-}
-
-void ModUploader::writePreview() {
-  if (m_modPreview.isNull())
-    return;
-
-  String modPreviewFile = File::relativeTo(*m_modDirectory, "_previewimage");
-  m_modPreview.save(toQString(modPreviewFile), "PNG");
 }
 
 void ModUploader::resetModId() {
@@ -318,6 +412,19 @@ void ModUploader::uploadToSteam() {
 
   if (m_assetSource->assetPaths().empty()) {
     QMessageBox::critical(this, "Error", "Cannot upload, mod has no content");
+    return;
+  }
+
+  auto pakName = pakFileName(m_fileNameEditor->text());
+  if (!pakName) {
+    QMessageBox::critical(this, "Error",
+        "The file name can't be used. It must not start with \".\" or \"_\", or contain any of these characters: < > : \" / \\ | ? *");
+    return;
+  }
+
+  bool hasPreview = File::isFile(previewPath());
+  if (hasPreview && QFile(toQString(previewPath())).size() >= MaxPreviewSize) {
+    QMessageBox::critical(this, "Error", PreviewTooLargeMessage);
     return;
   }
 
@@ -376,7 +483,7 @@ void ModUploader::uploadToSteam() {
     QApplication::processEvents();
   };
 
-  String packedPath = File::relativeTo(steamUploadDir, "contents.pak");
+  String packedPath = File::relativeTo(steamUploadDir, *pakName);
   PackedAssetSource::build(*m_assetSource, packedPath, {}, progressCallback);
 
   PublishedFileId_t modId = lexicalCast<PublishedFileId_t>(modIdString);
@@ -384,8 +491,8 @@ void ModUploader::uploadToSteam() {
   UGCUpdateHandle_t updateHandle = SteamUGC()->StartItemUpdate(SteamUtils()->GetAppID(), modId);
   SteamUGC()->SetItemTitle(updateHandle, toSString(m_titleEditor->text()).utf8Ptr());
   SteamUGC()->SetItemDescription(updateHandle, toSString(m_descriptionEditor->toPlainText()).utf8Ptr());
-  if (!m_modPreview.isNull())
-    SteamUGC()->SetItemPreview(updateHandle, File::relativeTo(*m_modDirectory, "_previewimage").utf8Ptr());
+  if (hasPreview)
+    SteamUGC()->SetItemPreview(updateHandle, previewPath().utf8Ptr());
   SteamUGC()->SetItemContent(updateHandle, steamUploadDir.utf8Ptr());
 
   // construct tags
