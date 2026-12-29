@@ -191,8 +191,11 @@ if((STAR_COMPILER STREQUAL "gnu" OR STAR_COMPILER STREQUAL "clang") AND STAR_SYS
     set(MINGW ON)
     set(WIN32 ON)
     set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
-    set(CMAKE_FIND_ROOT_PATH /usr/x86_64-w64-mingw32/ ${PROJECT_SOURCE_DIR}/../)
-    set(CMAKE_PREFIX_PATH /usr/x86_64-w64-mingw32/ ${PROJECT_SOURCE_DIR}/../)
+    # VCPKG's toolchain file already sets these up when the dependencies come from VCPKG.
+    if(NOT DEFINED VCPKG_TARGET_TRIPLET)
+        set(CMAKE_FIND_ROOT_PATH /usr/x86_64-w64-mingw32/ ${PROJECT_SOURCE_DIR}/../)
+        set(CMAKE_PREFIX_PATH /usr/x86_64-w64-mingw32/ ${PROJECT_SOURCE_DIR}/../)
+    endif()
     set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
     set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
     set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
@@ -605,8 +608,8 @@ endif()
 
 if(STAR_SYSTEM_WINDOWS)
     if(STAR_CROSS_COMPILE AND NOT (STAR_COMPILER STREQUAL "msvc" OR STAR_COMPILER STREQUAL "clang"))
-        set(CMAKE_C_STANDARD_LIBRARIES "${CMAKE_C_STANDARD_LIBRARIES} -lws2_32 -liphlpapi -lshlwapi -ldbghelp -lwinmm -ldnsapi")
-        set(CMAKE_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES} -lws2_32 -liphlpapi -lshlwapi -ldbghelp -lwinmm -ldnsapi")
+        set(CMAKE_C_STANDARD_LIBRARIES "${CMAKE_C_STANDARD_LIBRARIES} -lws2_32 -liphlpapi -lshlwapi -ldbghelp -lwinmm -ldnsapi -lbcrypt")
+        set(CMAKE_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES} -lws2_32 -liphlpapi -lshlwapi -ldbghelp -lwinmm -ldnsapi -lbcrypt")
     else()
         set(CMAKE_C_STANDARD_LIBRARIES "${CMAKE_C_STANDARD_LIBRARIES} ws2_32.lib iphlpapi.lib shlwapi.lib dbghelp.lib winmm.lib dnsapi.lib")
         set(CMAKE_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES} ws2_32.lib iphlpapi.lib shlwapi.lib dbghelp.lib winmm.lib dnsapi.lib")
@@ -680,7 +683,7 @@ endif()
 
 configure_file(${CMAKE_SOURCE_DIR}/assets/xSBassets/_metadata.in ${CMAKE_SOURCE_DIR}/assets/xSBassets/_metadata @ONLY)
 
-if(STAR_CROSS_COMPILE AND NOT (STAR_COMPILER STREQUAL "msvc" OR STAR_COMPILER STREQUAL "clang"))
+if(STAR_CROSS_COMPILE AND NOT DEFINED VCPKG_TARGET_TRIPLET AND NOT (STAR_COMPILER STREQUAL "msvc" OR STAR_COMPILER STREQUAL "clang"))
     include_directories(SYSTEM
             ${ZLIB_INCLUDE_DIR}
             ${PNG_INCLUDE_DIR}

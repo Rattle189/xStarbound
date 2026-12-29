@@ -1,7 +1,7 @@
 name: Fork Test Builds
 
 # Fork-only workflow. Builds the client, server and tools for cross-platform testing, and runs the unit tests that
-# don't need the game's own assets on every platform. It lives on `inventory-layout-builds`, which is
+# don't need the game's own assets on every platform (after uploading, so that a failing test doesn't withhold a build). It lives on `inventory-layout-builds`, which is
 # `inventory-layout-matching` plus this file, so that the feature branch carries no fork-only CI files.
 
 on:
@@ -69,12 +69,6 @@ jobs:
       - name: Build Release
         run: cmake --build --preset "linux-vcpkg-x86_64-release"
 
-      - name: Run Tests
-        run: |
-          for t in inventory_network_tests mod_manager_tests; do
-            "$(find cmake-build-linux-x86_64 -type f -name $t -perm -u+x | head -n 1)"
-          done
-
       - name: Install
         run: |
           cmake --install cmake-build-linux-x86_64 --config Release
@@ -101,6 +95,12 @@ jobs:
           path: xstarbound-linux-x86_64-${{ matrix.linkage }}.tar.gz
           compression-level: 0
           if-no-files-found: error
+
+      - name: Run Tests
+        run: |
+          for t in inventory_network_tests mod_manager_tests; do
+            "$(find cmake-build-linux-x86_64 -type f -name $t -perm -u+x | head -n 1)"
+          done
 
   windows-msvc:
     name: Windows x64 (MSVC)
@@ -132,6 +132,12 @@ jobs:
           }
           Get-ChildItem install\xsb-win64
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xstarbound-windows-x64-msvc
+          path: install/*
+          if-no-files-found: error
+
       - name: Run Tests
         run: |
           foreach ($t in "inventory_network_tests", "mod_manager_tests") {
@@ -140,8 +146,73 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
 
+  windows-mingw:
+    name: Windows x64 (MinGW)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build g++-mingw-w64-x86-64-posix wine64
+          # The default (Win32 threads) variant of this toolchain lacks std::thread and friends.
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: "recursive"
+
+      - uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-x64-mingw-static-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}-${{ github.run_id }}
+          restore-keys: vcpkg-x64-mingw-static-
+
+      - name: Configure CMake
+        run: |
+          mkdir -p vcpkg-cache
+          cmake -S . -B build-mingw -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/toolchains/mingw.cmake" \
+            -DVCPKG_TARGET_TRIPLET=x64-mingw-static \
+            -DVCPKG_TARGET_ARCHITECTURE=x64 \
+            -DSTAR_CROSS_COMPILE=ON \
+            -DSTAR_BUILD_GUI=ON \
+            -DSTAR_BUILD_QT_TOOLS=OFF \
+            -DSTAR_ENABLE_STEAM_INTEGRATION=ON \
+            -DSTAR_ENABLE_DISCORD_INTEGRATION=ON \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install"
+
+      - name: Build Release
+        run: cmake --build build-mingw
+
+      - name: Install
+        run: |
+          export WINEDEBUG=-all
+          mkdir -p xsb-assets
+          wine "$(find build-mingw -name asset_packer.exe | head -n 1)" -c scripts/packing.config assets/xSBassets xsb-assets/xSBassets.pak
+          test -s xsb-assets/xSBassets.pak
+          cmake --install build-mingw
+          cp source/extern/steam/lib/windows/steam_api64.dll source/extern/discord/lib/windows/x86_64/discord_game_sdk.dll install/xsb-win64/
+          find install -maxdepth 2 | sort
+          for b in xclient xserver; do
+            echo "== $b needs:"
+            x86_64-w64-mingw32-objdump -p install/xsb-win64/$b.exe | grep "DLL Name"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
-          name: xstarbound-windows-x64-msvc
+          name: xstarbound-windows-x64-mingw
           path: install/*
           if-no-files-found: error
+
+      # The built executables can't run natively on this machine, so the tests and asset packer run under WINE.
+      - name: Run Tests
+        run: |
+          export WINEDEBUG=-all
+          for t in inventory_network_tests mod_manager_tests; do
+            wine "$(find build-mingw -name $t.exe | head -n 1)"
+          done

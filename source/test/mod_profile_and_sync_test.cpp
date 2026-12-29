@@ -33,7 +33,12 @@ public:
     }
   }
   String sub(String const& rel) const {
+#ifdef STAR_SYSTEM_WINDOWS
+    // Paths returned by the engine use native separators.
+    return File::relativeTo(path, rel.replace("/", "\\"));
+#else
     return File::relativeTo(path, rel);
+#endif
   }
   String writeFile(String const& rel, String const& content) const {
     String full = sub(rel);
