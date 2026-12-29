@@ -209,10 +209,39 @@ jobs:
           path: install/*
           if-no-files-found: error
 
-      # The built executables can't run natively on this machine, so the tests and asset packer run under WINE.
-      - name: Run Tests
+      # WINE delivers file change notifications late, which the mod watcher tests can't tolerate,
+      # so the tests run on real Windows in the job below.
+      - name: Collect Tests
         run: |
-          export WINEDEBUG=-all
+          mkdir -p mingw-tests
           for t in inventory_network_tests mod_manager_tests; do
-            wine "$(find build-mingw -name $t.exe | head -n 1)"
+            cp "$(find build-mingw -name $t.exe | head -n 1)" mingw-tests/
+            x86_64-w64-mingw32-objdump -p mingw-tests/$t.exe | grep "DLL Name"
           done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mingw-tests
+          path: mingw-tests/*
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-mingw-tests:
+    name: Windows x64 (MinGW) tests
+    needs: windows-mingw
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mingw-tests
+          path: mingw-tests
+
+      - name: Run Tests
+        shell: bash
+        run: |
+          status=0
+          for t in inventory_network_tests mod_manager_tests; do
+            ./mingw-tests/$t.exe || status=1
+          done
+          exit $status
