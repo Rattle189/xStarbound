@@ -25,6 +25,8 @@
           "default-features": false,
           "features": [
             "widgets",
+            "png",
+            "jpeg",
             {
               "name": "xcb",
               "platform": "linux"
