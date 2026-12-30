@@ -358,6 +358,10 @@ The following mods for xStarbound, Asterbound, and/or OpenStarbound have special
   - [NostalgiaLights](https://steamcommunity.com/sharedfiles/filedetails/?id=3845859384).
   - [Recolour Shader](https://steamcommunity.com/sharedfiles/filedetails/?id=3431151263).
 
+The following mods _should_ be compatible with xStarbound, but haven't been reviewed for compatibility:
+
+- The Orbit Observatory mods (like [this one](https://steamcommunity.com/sharedfiles/filedetails/?id=3865258730)) — a bunch of mostly AI-generated mods that includes a number of borrowed ports; these _should_ not require any OpenStarbound/Asterbound-only APIs. Feel free to test.
+
 The following «[oSB]»- or «[OpenStarbound]»-tagged mods either do not actually require OpenStarbound (or xStarbound, or oSBM) for any part of their intended functionality, or only «require» OpenStarbound or xStarbound in the sense that they are designed for clients that support extended cosmetic slots, overlays or underlays:
 
 - [Aiko's Additions](https://steamcommunity.com/workshop/filedetails/?id=3603021961) — has no OpenStarbound requirement despite the mod's description.
@@ -432,6 +436,7 @@ xSBCompat also fixes bugs in the following retail mods that are unrelated to xSt
 The following OpenStarbound mods are _NOT_ fully compatible with xStarbound due to their reliance on OpenStarbound-specific features, implementations or bugs:
 
 - [AI Crew](https://steamcommunity.com/sharedfiles/filedetails/?id=3802136597) — uses OpenStarbound/Asterbound's version of `http`, not xStarbound's. Ask about an xSBCompat wrapper, or consider using Asterbound instead of OpenStarbound for this mod.
+- [BansheeUI](https://steamcommunity.com/sharedfiles/filedetails/?id=3864978837) — glaring visual issues due to this mod expecting OpenStarbound's UI changes, like the OpenUI mod it's based on.
 - [Betabound CosmicExt Quests Fix](https://steamcommunity.com/sharedfiles/filedetails/?id=3747815781) — its CosmicExt dependency (see below) is not compatible with xStarbound.
 - [Character Color Wheel](https://steamcommunity.com/sharedfiles/filedetails/?id=3852979274) — requires OpenStarbound's nightly-only `/editor` implementation. Not compatible with xStarbound, Asterbound, oSBM or stable OpenStarbound. It's recommended to use [Character Editor](https://steamcommunity.com/sharedfiles/filedetails/?id=3782196111) instead.
 - [CosmicExt](https://steamcommunity.com/sharedfiles/filedetails/?id=3632179576) — this OpenStarbound mod's compiled Lua 5.3 bytecode (yes, all the scripts are bytecode!) is not compatible with xStarbound's Pluto interpreter for security reasons, and will log errors.
@@ -439,15 +444,17 @@ The following OpenStarbound mods are _NOT_ fully compatible with xStarbound due 
 - [Crew Band](https://steamcommunity.com/sharedfiles/filedetails/?id=3791721686) — not compatible with xStarbound because it depends on Asterbound/OpenStarbound/oSBM's NPC `songbook` callbacks _and_ retail-incompatible netcode (meaning an Asterbound or OpenStarbound server is _required_). Consider using xClient's retail-netcode-compatible multi-character support (optionally with xPlayer or This Squad of Mine) instead.
 - [Lexicon](https://steamcommunity.com/sharedfiles/filedetails/?id=3856791412) — OpenStarbound mod with the same author as CosmicExt. Also likely has compiled bytecode.
 - [Light Limiter](https://steamcommunity.com/sharedfiles/filedetails/?id=3470727854) — neither compatible with nor necessary on xStarbound for obvious reasons.
+- [MUCHU's Simplified Chinese localisation for OpenStarbound UIs](https://steamcommunity.com/sharedfiles/filedetails/?id=3863608267) — not compatible with xStarbound because it specifically localises OpenStarbound's specific added UIs.
 - [NEONPUNK Title Screen [oSB]](https://steamcommunity.com/sharedfiles/filedetails/?id=3359876550) — partially incompatible with xStarbound due to this mod's dependence on OpenStarbound's title screen changes.
 - [OpenStarbound Revert](https://steamcommunity.com/sharedfiles/filedetails/?id=3509533339) — ditto.
-- [OpenUI](https://steamcommunity.com/workshop/filedetails/?id=3546647977), its [Race Extender](https://steamcommunity.com/sharedfiles/filedetails/?id=3546654953), its [third-party Chinese localisation](https://steamcommunity.com/sharedfiles/filedetails/?id=3863162784), and other OpenUI extensions — these have glaring visual issues (namely, the main settings dialogue, server connection dialogue and escape/pause menu) that warrant placing these mods under _Mod incompatibilities_.
+- [OpenUI](https://steamcommunity.com/workshop/filedetails/?id=3546647977), its [Race Extender](https://steamcommunity.com/sharedfiles/filedetails/?id=3546654953), its [third-party Chinese localisation](https://steamcommunity.com/sharedfiles/filedetails/?id=3863162784), and other OpenUI extensions — these have glaring visual issues (namely, the main settings dialogue, server connection dialogue and escape/pause menu) that warrant placing these mods here under _Mod incompatibilities_.
 - [oSB Proper AI Dialogue](https://www.nexusmods.com/starbound/mods/1144) — incompatible with xStarbound for the same reason that AI Crew is incompatible. The same xSBCompat policy applies. Consider using Asterbound instead of OpenStarbound for this mod.
 - [Phantasy Starbound Title](https://steamcommunity.com/sharedfiles/filedetails/?id=3475986947) — likely not fully compatible with xStarbound due to dependence on OpenStarbound's title screen changes.
 - [Slow Movement](https://steamcommunity.com/sharedfiles/filedetails/?id=3847884010) — depends on a patch to OpenStarbound's Mod Binds dialogue. Several settings are not visible or changeable with xStarbound's equivalent. Roleplayers should consider using FezzedTech on xStarbound instead for similar functionality.
 - [Starbound - Retro Title Replacer](https://steamcommunity.com/sharedfiles/filedetails/?id=3861951728) — likely not fully compatible with xStarbound due to dependence on OpenStarbound's title screen changes.
 - [Starcrash (Cozy Life-Sim)](https://steamcommunity.com/sharedfiles/filedetails/?id=3860680218) and its [Brazilian Portuguese version](https://steamcommunity.com/sharedfiles/filedetails/?id=3860689830) — requires OpenStarbound/Asterbound-only `npc` callbacks and NPC netcode for setting/changing NPC appearances.
 - [Stuck Energy Bar](https://steamcommunity.com/sharedfiles/filedetails/?id=3840290285) — is a fix for a (now) stable-OpenStarbound-only bug (which may also manifest on oSBM). Redundant on xStarbound, Asterbound and retail Starbound.
+- [Weather parallax changes test](https://steamcommunity.com/sharedfiles/filedetails/?id=3865454581) — requires a weather-based parallax feature present only in Asterbound and OpenStarbound that modifies netcode, and is therefore not compatible with xStarbound.
 
 The following OpenStarbound mods have an author who is actively hostile to xStarbound and potentially Asterbound:
 
