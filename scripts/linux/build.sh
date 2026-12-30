@@ -362,6 +362,16 @@ if [ -n "$discordAppId" ]; then
   cmakeOptions+=(-DSTAR_DISCORD_APPLICATION_ID="$discordAppId")
 fi
 
+# Use ccache and mold when they're installed.
+if command -v ccache >/dev/null; then
+  cmakeOptions+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+  info "Using ccache."
+fi
+if command -v mold >/dev/null; then
+  cmakeOptions+=(-DCMAKE_LINKER_TYPE=MOLD)
+  info "Using mold."
+fi
+
 if [ "$deps" = vcpkg ]; then
   buildDir="$srcDir/cmake-build-linux-$arch"
   configure=(cmake --fresh --preset "linux-vcpkg-$arch" "${cmakeOptions[@]}")
