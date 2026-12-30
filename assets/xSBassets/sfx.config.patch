@@ -1,0 +1,68 @@
+{
+  // Environmental audio ("EAX" style): reverb that follows the space the
+  // player is standing in, and muffling of sounds heard through solid tiles.
+  // Can be switched off per client with `"environmentalAudio" : false` in
+  // xclient.config.
+  "environmentalAudio" : {
+    "enabled" : true,
+
+    // --- Reverb ---
+    "reverbEnabled" : true,
+    // Seconds between looks at the player's surroundings.
+    "probeInterval" : 0.2,
+    // Number of rays cast around the player, and how far they go in tiles.
+    "probeRays" : 24,
+    "probeDistance" : 40,
+    // Seconds taken to fade between environments.
+    "reverbRampTime" : 1.0,
+
+    // "Enclosure" is the fraction of rays that hit something solid, scaled
+    // down where the open space has no background wall behind it.  No reverb
+    // at or below openEnclosure, full reverb at or above closedEnclosure.
+    "openEnclosure" : 0.6,
+    "closedEnclosure" : 0.9,
+    // How much a missing background wall counts against enclosure, 0 to 1.
+    "backgroundInfluence" : 0.6,
+
+    // Average ray length in tiles that counts as the smallest and the
+    // largest space, each environment's "small" and "large" presets are
+    // blended between these.
+    "smallSpaceDistance" : 3,
+    "largeSpaceDistance" : 25,
+
+    // wet: reverb level.  roomSize: 0 to 1, decay length (0.15 is about a
+    // third of a second, 0.9 is about two and a half seconds).  damping: 0 to 1,
+    // how quickly the tail loses its treble.  preDelay: seconds before the
+    // tail starts.
+    //
+    // Ships use "ship", everything else uses "default".  A world can pick
+    // any environment listed here by name with the "environmentalAudio"
+    // world property.
+    "environments" : {
+      "default" : {
+        "small" : { "wet" : 0.50, "roomSize" : 0.15, "damping" : 0.60, "preDelay" : 0.005 },
+        "large" : { "wet" : 0.75, "roomSize" : 0.90, "damping" : 0.35, "preDelay" : 0.040 }
+      },
+      "ship" : {
+        "small" : { "wet" : 0.60, "roomSize" : 0.40, "damping" : 0.15, "preDelay" : 0.003 },
+        "large" : { "wet" : 0.75, "roomSize" : 0.78, "damping" : 0.10, "preDelay" : 0.020 }
+      }
+    },
+
+    // --- Occlusion ---
+    "occlusion" : {
+      "enabled" : true,
+      // Solid tiles between the player and a sound for it to be fully muffled.
+      "tilesForFullOcclusion" : 6,
+      // Low-pass cutoff in Hz and volume multiplier of a fully muffled sound.
+      "cutoff" : 500,
+      "gain" : 0.5,
+      // Seconds taken to go between clear and fully muffled.
+      "rampTime" : 0.2,
+      // Tiles ignored next to the sound and next to the player, so that
+      // sounds made by blocks themselves are not muffled by their own block.
+      "sourceClearance" : 1.5,
+      "listenerClearance" : 0.5
+    }
+  }
+}

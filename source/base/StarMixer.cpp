@@ -163,7 +163,8 @@ bool AudioInstance::finished() const {
   return m_finished;
 }
 
-Mixer::Mixer(unsigned sampleRate, unsigned channels) {
+Mixer::Mixer(unsigned sampleRate, unsigned channels)
+  : m_reverb(sampleRate) {
   m_sampleRate = sampleRate;
   m_channels = channels;
 
@@ -174,6 +175,10 @@ Mixer::Mixer(unsigned sampleRate, unsigned channels) {
   m_groupVolumes[MixerGroup::Cinematic] = {1.0f, 1.0f, 0};
 
   m_speed = 1.0f;
+
+  m_reverbWetVelocity = 0.0f;
+  m_reverbCurrent = m_reverbSettings;
+  m_reverbIdle = true;
 }
 
 unsigned Mixer::sampleRate() const {
@@ -205,6 +210,23 @@ bool Mixer::hasEffect(String const& effectName) {
   return m_effects.contains(effectName);
 }
 
+void Mixer::setReverb(MixerReverbSettings const& settings, float rampTime) {
+  MutexLocker locker(m_mutex);
+  m_reverbSettings = settings;
+  m_reverbSettings.wet = max(settings.wet, 0.0f);
+  m_reverbWetVelocity = rateOfChangeFromRampTime(rampTime);
+}
+
+MixerReverbSettings Mixer::reverb() {
+  MutexLocker locker(m_mutex);
+  return m_reverbSettings;
+}
+
+void Mixer::setOcclusionSettings(MixerOcclusionSettings const& settings) {
+  MutexLocker locker(m_mutex);
+  m_occlusionSettings = settings;
+}
+
 void Mixer::setSpeed(float speed) {
   m_speed = speed;
 }
@@ -217,7 +239,9 @@ void Mixer::setVolume(float volume, float rampTime) {
 
 void Mixer::play(AudioInstancePtr sample) {
   MutexLocker locker(m_queueMutex);
-  m_audios.add(std::move(sample), AudioState{List<float>(m_channels, 1.0f)});
+  AudioState state;
+  state.positionalChannelVolumes = List<float>(m_channels, 1.0f);
+  m_audios.add(std::move(sample), std::move(state));
 }
 
 void Mixer::stopAll(float rampTime) {
@@ -236,6 +260,9 @@ void Mixer::read(int16_t* outBuffer, size_t frameCount, ExtraMixFunction extraMi
   float volumeVelocity;
   float targetVolume;
   Map<MixerGroup, RampedValue> groupVolumes;
+  MixerReverbSettings reverbTarget;
+  float reverbWetVelocity;
+  MixerOcclusionSettings occlusionSettings;
 
   {
     MutexLocker locker(m_mutex);
@@ -245,6 +272,9 @@ void Mixer::read(int16_t* outBuffer, size_t frameCount, ExtraMixFunction extraMi
     volumeVelocity = m_volume.velocity;
     targetVolume = m_volume.target;
     groupVolumes = m_groupVolumes;
+    reverbTarget = m_reverbSettings;
+    reverbWetVelocity = m_reverbWetVelocity;
+    occlusionSettings = m_occlusionSettings;
   }
 
   size_t bufferSize = frameCount * m_channels;
@@ -266,6 +296,28 @@ void Mixer::read(int16_t* outBuffer, size_t frameCount, ExtraMixFunction extraMi
     outBuffer[i] = 0;
 
   float speed = m_speed;
+
+  // The reverb is skipped entirely while it is turned off, the send bus is
+  // only filled when something is going to read it.
+  float reverbWetBegin = m_reverbCurrent.wet;
+  float reverbWetEnd = approach(reverbTarget.wet, reverbWetBegin, reverbWetVelocity * time);
+  bool reverbActive = reverbWetBegin > 0.0f || reverbWetEnd > 0.0f;
+  if (reverbActive) {
+    m_reverbSend.resize(frameCount);
+    for (size_t i = 0; i < frameCount; ++i)
+      m_reverbSend[i] = 0.0f;
+  }
+
+  // Occlusion low-pass coefficients for a fully occluded sound, the cutoff
+  // slides down from the top of the audible range in log space as occlusion
+  // goes from 0 to 1.
+  float const occlusionOpenCutoff = min(20000.0f, sampleRate * 0.45f);
+  float const occlusionClosedCutoff = clamp(occlusionSettings.cutoff, 20.0f, occlusionOpenCutoff);
+  float const occlusionStep = occlusionSettings.rampTime > 0.0f ? time / occlusionSettings.rampTime : 1.0f;
+  auto occlusionCoefficient = [&](float occlusion) {
+      float cutoff = occlusionOpenCutoff * pow(occlusionClosedCutoff / occlusionOpenCutoff, occlusion);
+      return 1.0f - exp(-2.0f * (float)Constants::pi * cutoff / sampleRate);
+    };
 
   {
     MutexLocker locker(m_queueMutex);
@@ -348,14 +400,57 @@ void Mixer::read(int16_t* outBuffer, size_t frameCount, ExtraMixFunction extraMi
             finished = true;
         }
 
+        // Occlusion muffles the sound with a 12dB / octave low-pass and
+        // turns it down a little.  The filter keeps running for a sound that
+        // is no longer occluded until it has ramped all the way open, after
+        // which it is bypassed.
+        float occlusionBegin = audioState.occlusion;
+        float occlusionEnd = approach(clamp(audioState.occlusionTarget, 0.0f, 1.0f), occlusionBegin, occlusionStep);
+        bool occluded = occlusionBegin > 0.0f || occlusionEnd > 0.0f;
+        float occlusionCoeffBegin = 1.0f;
+        float occlusionCoeffEnd = 1.0f;
+        if (occluded) {
+          occlusionCoeffBegin = occlusionCoefficient(occlusionBegin);
+          occlusionCoeffEnd = occlusionCoefficient(occlusionEnd);
+          if (audioState.occlusionFilter.size() != channels * 2)
+            audioState.occlusionFilter.resize(channels * 2, 0.0f);
+        }
+
+        bool reverbSend = reverbActive && audioInstance->m_position
+            && audioInstance->m_mixerGroup != MixerGroup::Music
+            && audioInstance->m_mixerGroup != MixerGroup::Cinematic;
+
         for (size_t s = 0; s < ramt / channels; ++s) {
-          float vol = lerp((float)s / frameCount, beginVolume * groupVolume * audioStopVolBegin, endVolume * groupEndVolume * audioStopVolEnd);
+          float blockPosition = (float)s / frameCount;
+          float vol = lerp(blockPosition, beginVolume * groupVolume * audioStopVolBegin, endVolume * groupEndVolume * audioStopVolEnd);
+          float occlusionCoeff = 1.0f;
+          if (occluded) {
+            occlusionCoeff = lerp(blockPosition, occlusionCoeffBegin, occlusionCoeffEnd);
+            vol *= lerp(lerp(blockPosition, occlusionBegin, occlusionEnd), 1.0f, occlusionSettings.gain);
+          }
+
+          float sendSample = 0.0f;
           for (size_t c = 0; c < channels; ++c) {
             float sample = m_mixBuffer[s * channels + c] * vol * audioState.positionalChannelVolumes[c] * audioInstance->m_volume.value;
+            if (occluded) {
+              float& stage1 = audioState.occlusionFilter[c * 2];
+              float& stage2 = audioState.occlusionFilter[c * 2 + 1];
+              stage1 += (sample - stage1) * occlusionCoeff;
+              stage2 += (stage1 - stage2) * occlusionCoeff;
+              sample = stage2;
+            }
+            sendSample += sample;
             int16_t& outSample = outBuffer[s * channels + c];
             outSample = clamp(sample + outSample, -32767.0f, 32767.0f);
           }
+
+          if (reverbSend)
+            m_reverbSend[s] += sendSample / channels;
         }
+
+        audioState.occlusion = occlusionEnd;
+        if (occlusionEnd <= 0.0f)
+          audioState.occlusionFilter.clear();
 
       } catch (Star::AudioException& ex) {
         Logger::error("Audio: Error reading audio data: {}", ex.what());
@@ -366,6 +461,42 @@ void Mixer::read(int16_t* outBuffer, size_t frameCount, ExtraMixFunction extraMi
       audioInstance->m_finished = finished;
     }
   }
+
+  if (reverbActive) {
+    // The room shape glides rather than jumps so that walking between
+    // environments never clicks.
+    float glide = min(time * 4.0f, 1.0f);
+    m_reverbCurrent.roomSize += (reverbTarget.roomSize - m_reverbCurrent.roomSize) * glide;
+    m_reverbCurrent.damping += (reverbTarget.damping - m_reverbCurrent.damping) * glide;
+    m_reverbCurrent.preDelay += (reverbTarget.preDelay - m_reverbCurrent.preDelay) * glide;
+    if (m_reverbIdle) {
+      m_reverbCurrent.roomSize = reverbTarget.roomSize;
+      m_reverbCurrent.damping = reverbTarget.damping;
+      m_reverbCurrent.preDelay = reverbTarget.preDelay;
+      m_reverbIdle = false;
+    }
+
+    m_reverb.setRoomSize(m_reverbCurrent.roomSize);
+    m_reverb.setDamping(m_reverbCurrent.damping);
+    m_reverb.setPreDelay(m_reverbCurrent.preDelay);
+
+    m_reverbLeft.resize(frameCount);
+    m_reverbRight.resize(frameCount);
+    m_reverb.process(m_reverbSend.ptr(), m_reverbLeft.ptr(), m_reverbRight.ptr(), frameCount);
+
+    for (size_t s = 0; s < frameCount; ++s) {
+      float wet = lerp((float)s / frameCount, reverbWetBegin, reverbWetEnd);
+      for (size_t c = 0; c < channels; ++c) {
+        float sample = (c % 2 == 0 ? m_reverbLeft[s] : m_reverbRight[s]) * wet;
+        int16_t& outSample = outBuffer[s * channels + c];
+        outSample = clamp(sample + outSample, -32767.0f, 32767.0f);
+      }
+    }
+  } else if (!m_reverbIdle) {
+    m_reverb.clear();
+    m_reverbIdle = true;
+  }
+  m_reverbCurrent.wet = reverbWetEnd;
 
   if (extraMixFunction)
     extraMixFunction(outBuffer, frameCount, channels);
@@ -480,7 +611,7 @@ void Mixer::setGroupVolume(MixerGroup group, float targetValue, float rampTime) 
   }
 }
 
-void Mixer::update(float dt, PositionalAttenuationFunction positionalAttenuationFunction) {
+void Mixer::update(float dt, PositionalAttenuationFunction positionalAttenuationFunction, OcclusionFunction occlusionFunction) {
   {
     MutexLocker locker(m_queueMutex);
     eraseWhere(m_audios, [&](auto& p) {
@@ -494,6 +625,15 @@ void Mixer::update(float dt, PositionalAttenuationFunction positionalAttenuation
           for (unsigned c = 0; c < m_channels; ++c)
             p.second.positionalChannelVolumes[c] = 1.0f;
         }
+
+        bool fresh = p.second.occlusionTarget < 0.0f;
+        if (occlusionFunction && p.first->m_position)
+          p.second.occlusionTarget = clamp(occlusionFunction(*p.first->m_position), 0.0f, 1.0f);
+        else
+          p.second.occlusionTarget = 0.0f;
+        if (fresh)
+          p.second.occlusion = p.second.occlusionTarget;
+
         return false;
       });
   }
