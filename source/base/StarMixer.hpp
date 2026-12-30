@@ -8,6 +8,7 @@
 #include "StarSet.hpp"
 #include "StarVector.hpp"
 #include "StarMaybe.hpp"
+#include "StarReverb.hpp"
 
 namespace Star {
 
@@ -25,6 +26,30 @@ enum class MixerGroup : uint8_t {
   Music,
   Cinematic,
   Instruments
+};
+
+// Environmental reverb applied to positional audio, see Mixer::setReverb.
+struct MixerReverbSettings {
+  // Level of the reverberated signal relative to the dry signal, 0.0 turns
+  // the reverb off entirely.
+  float wet = 0.0f;
+  // 0.0 - 1.0, larger values give a longer decay.
+  float roomSize = 0.5f;
+  // 0.0 - 1.0, larger values absorb high frequencies faster.
+  float damping = 0.5f;
+  // Seconds between the dry sound and the start of the reverb tail.
+  float preDelay = 0.02f;
+};
+
+// How positional audio is muffled when something solid sits between it and
+// the listener, see Mixer::setOcclusionSettings.
+struct MixerOcclusionSettings {
+  // Low-pass cutoff in Hz of a fully occluded sound.
+  float cutoff = 500.0f;
+  // Volume multiplier of a fully occluded sound.
+  float gain = 0.5f;
+  // Seconds taken to go between unoccluded and fully occluded.
+  float rampTime = 0.2f;
 };
 
 class AudioInstance {
@@ -99,6 +124,9 @@ public:
   typedef function<void(int16_t* buffer, size_t frames, unsigned channels)> ExtraMixFunction;
   typedef function<void(int16_t* buffer, size_t frames, unsigned channels)> EffectFunction;
   typedef function<float(unsigned, Vec2F, float)> PositionalAttenuationFunction;
+  // Given the position of a sound, should return how occluded that sound is
+  // from 0.0 (clear) to 1.0 (fully occluded).
+  typedef function<float(Vec2F)> OcclusionFunction;
 
   Mixer(unsigned sampleRate, unsigned channels);
 
@@ -115,6 +143,14 @@ public:
   void removeEffect(String const& effectName, float rampTime);
   StringList currentEffects();
   bool hasEffect(String const& effectName);
+
+  // Sets the environmental reverb.  Only audio that has a position and is not
+  // in the Music or Cinematic groups is sent to the reverb.  The wet level
+  // ramps over the given time, the other settings glide to their new values.
+  void setReverb(MixerReverbSettings const& settings, float rampTime = 0.0f);
+  MixerReverbSettings reverb();
+
+  void setOcclusionSettings(MixerOcclusionSettings const& settings);
 
   // Global speed
   void setSpeed(float speed);
@@ -134,8 +170,8 @@ public:
   void read(int16_t* samples, size_t frameCount, ExtraMixFunction extraMixFunction = {});
 
   // Call within the main loop of the program using Mixer, calculates
-  // positional attenuation of audio and does cleanup.
-  void update(float dt, PositionalAttenuationFunction positionalAttenuationFunction = {});
+  // positional attenuation and occlusion of audio and does cleanup.
+  void update(float dt, PositionalAttenuationFunction positionalAttenuationFunction = {}, OcclusionFunction occlusionFunction = {});
 
 private:
   struct EffectInfo {
@@ -147,6 +183,12 @@ private:
 
   struct AudioState {
     List<float> positionalChannelVolumes;
+    // Target occlusion as of the last update, negative until the first update
+    // so that new sounds start out at their target rather than ramping to it.
+    float occlusionTarget = -1.0f;
+    float occlusion = 0.0f;
+    // Two cascaded one-pole low-pass filter states per channel.
+    List<float> occlusionFilter;
   };
 
   Mutex m_mutex;
@@ -163,6 +205,18 @@ private:
   StringMap<shared_ptr<EffectInfo>> m_effects;
 
   List<int16_t> m_mixBuffer;
+
+  MixerReverbSettings m_reverbSettings;
+  float m_reverbWetVelocity;
+  MixerOcclusionSettings m_occlusionSettings;
+
+  // The following are only touched from within read
+  Reverb m_reverb;
+  MixerReverbSettings m_reverbCurrent;
+  bool m_reverbIdle;
+  List<float> m_reverbSend;
+  List<float> m_reverbLeft;
+  List<float> m_reverbRight;
 
   Map<MixerGroup, RampedValue> m_groupVolumes;
   atomic<float> m_speed;

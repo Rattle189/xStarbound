@@ -23,6 +23,8 @@ add_library(star_base STATIC
         StarModDirectoryWatcher.hpp
         StarPackedAssetSource.cpp
         StarPackedAssetSource.hpp
+        StarReverb.cpp
+        StarReverb.hpp
         StarRootBase.cpp
         StarRootBase.hpp
         StarVersionOptionParser.cpp
